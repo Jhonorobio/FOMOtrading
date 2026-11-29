@@ -18,8 +18,9 @@ import { StringSession } from 'teleproto/sessions';
 import { NewMessage } from 'teleproto/events';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { saveTelegramMessage, saveDetectedToken, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
+import { saveTelegramMessage, saveDetectedToken, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, updateDetectedTokenFomoHolders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
+import { getTopHoldersBatch } from '../mobula-http.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
 
 const DATA_DIR = join(process.cwd(), 'data');
@@ -386,6 +387,22 @@ async function fetchAxiomTraders(address) {
 }
 
 /**
+ * Fetch FOMO holders count from FOMO API (prod-api.fomo.family/hodlers/top).
+ * Uses Mobula auth token (Privy). Returns { count } or null on failure.
+ */
+async function fetchFomoHolders(address) {
+  try {
+    const result = await getTopHoldersBatch([{ address, networkId: 1399811149 }]);
+    const count = result[address];
+    if (count == null) return null;
+    return { count: Number(count) };
+  } catch (err) {
+    console.warn('[telegram-client] FOMO holders fetch failed for', address.slice(0, 8), err.message);
+    return null;
+  }
+}
+
+/**
  * Fetch token info from telemetry.io and save to DB.
  */
 async function fetchTokenInfo(address, messageRecord) {
@@ -419,13 +436,14 @@ async function fetchTokenInfo(address, messageRecord) {
     }
 
     // Fetch all GMGN filters in parallel
-    const [axiomRes, fomoRes, kolRes, communityRes, pumpRes, axiomTradersRes] = await Promise.all([
+    const [axiomRes, fomoRes, kolRes, communityRes, pumpRes, axiomTradersRes, fomoHoldersRes] = await Promise.all([
       fetchAxiomCallouts(address),
       fetchFomoTraders(address),
       fetchKolTraders(address),
       fetchCommunityCallouts(address),
       fetchPumpTraders(address),
       fetchAxiomTraders(address),
+      fetchFomoHolders(address),
     ]);
 
     const axiomCallouts = axiomRes?.count || 0;
@@ -434,6 +452,7 @@ async function fetchTokenInfo(address, messageRecord) {
     const communityCallouts = communityRes?.count || 0;
     const pumpTraders = pumpRes?.count || 0;
     const axiomTraders = axiomTradersRes?.count || 0;
+    const fomoHolders = fomoHoldersRes?.count ?? null;
 
     // Reject if no Axiom activity (need at least 1 Axiom callout or Axiom trader)
     if (axiomCallouts === 0 && axiomTraders === 0) {
@@ -462,6 +481,7 @@ async function fetchTokenInfo(address, messageRecord) {
       communityCallouts,
       pumpTraders,
       axiomTraders,
+      fomoHolders,
       detectedAt: messageRecord.date || Date.now(),
     };
 
@@ -489,13 +509,14 @@ async function fetchTokenInfo(address, messageRecord) {
     }
 
     // Fetch all GMGN filters in parallel (even without telemetry)
-    const [axiomRes, fomoRes, kolRes, communityRes, pumpRes, axiomTradersRes] = await Promise.all([
+    const [axiomRes, fomoRes, kolRes, communityRes, pumpRes, axiomTradersRes, fomoHoldersRes] = await Promise.all([
       fetchAxiomCallouts(address),
       fetchFomoTraders(address),
       fetchKolTraders(address),
       fetchCommunityCallouts(address),
       fetchPumpTraders(address),
       fetchAxiomTraders(address),
+      fetchFomoHolders(address),
     ]);
 
     const axiomCallouts = axiomRes?.count || 0;
@@ -504,6 +525,7 @@ async function fetchTokenInfo(address, messageRecord) {
     const communityCallouts = communityRes?.count || 0;
     const pumpTraders = pumpRes?.count || 0;
     const axiomTraders = axiomTradersRes?.count || 0;
+    const fomoHolders = fomoHoldersRes?.count ?? null;
 
     // Reject if no Axiom activity (need at least 1 Axiom callout or Axiom trader)
     if (axiomCallouts === 0 && axiomTraders === 0) {
@@ -533,6 +555,7 @@ async function fetchTokenInfo(address, messageRecord) {
       communityCallouts,
       pumpTraders,
       axiomTraders,
+      fomoHolders,
       detectedAt: messageRecord.date || Date.now(),
     };
     saveDetectedToken(detected);
@@ -567,6 +590,7 @@ async function sendDetectedTokenNotification(t) {
   const community = t.communityCallouts || 0;
   const pump = t.pumpTraders || 0;
   const axiomT = t.axiomTraders || 0;
+  const fomoHolders = t.fomoHolders;
 
   const filters = [];
   if (axiom > 0) filters.push(`Axiom: ${axiom} calls`);
@@ -575,6 +599,7 @@ async function sendDetectedTokenNotification(t) {
   if (community > 0) filters.push(`Community: ${community}`);
   if (pump > 0) filters.push(`Pump: ${pump}`);
   if (axiomT > 0) filters.push(`AxiomT: ${axiomT}`);
+  if (fomoHolders != null) filters.push(`Holders: ${fomoHolders}`);
 
   const msg = `🔔 <b>Nuevo token detectado en Telegram</b>\n` +
     `Canal: ${t.chatTitle || t.chatId}\n` +

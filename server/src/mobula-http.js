@@ -220,7 +220,7 @@ export async function fetchMobulaTokens() {
 
 /** Consulta el endpoint de FOMO para obtener totalHolders de varios tokens a la vez.
  *  Usa el mismo token de Mobula (Privy) para autenticarse. */
-async function getTopHoldersBatch(tokens) {
+export async function getTopHoldersBatch(tokens) {
   if (!tokens.length) return {};
 
   // Obtener token de Mobula via Privy (mismo mecanismo que usa el endpoint de holders)

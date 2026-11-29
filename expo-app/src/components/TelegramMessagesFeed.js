@@ -157,6 +157,9 @@ export default function TelegramMessagesFeed({ onTokenPress }) {
                 {t.axiomTraders > 0 ? (
                   <Text style={k.cardAxiomTraders}>AxiomT: {t.axiomTraders}</Text>
                 ) : null}
+                {t.fomoHolders != null ? (
+                  <Text style={k.cardFomoHolders}>Holders: {t.fomoHolders}</Text>
+                ) : null}
               </View>
             </View>
             <View style={k.cardStats}>
@@ -212,6 +215,7 @@ const k = StyleSheet.create({
   cardCommunity: { color: C.green, fontSize: 10, marginTop: 2, fontWeight: '600' },
   cardPump: { color: C.green, fontSize: 10, marginTop: 2, fontWeight: '600' },
   cardAxiomTraders: { color: C.paper, fontSize: 10, marginTop: 2, fontWeight: '600' },
+  cardFomoHolders: { color: C.text2, fontSize: 10, marginTop: 2, fontWeight: '600' },
   linkBtn: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg3 },
   linkText: { color: C.text2, fontSize: 14 },
   foot: { color: C.text3, fontSize: 11, textAlign: 'center', marginTop: 10 },

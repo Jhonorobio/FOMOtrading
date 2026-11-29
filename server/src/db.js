@@ -164,6 +164,7 @@ const SCHEMA = `
     community_callouts INTEGER DEFAULT 0,
     pump_traders INTEGER DEFAULT 0,
     axiom_traders INTEGER DEFAULT 0,
+    fomo_holders INTEGER,
     age_minutes INTEGER,
     created_at TEXT,
     entry_market_cap_usd REAL,
@@ -245,6 +246,9 @@ function migrate() {
     }
     if (!colNames('telegram_detected_tokens').includes('axiom_traders')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN axiom_traders INTEGER DEFAULT 0');
+    }
+    if (!colNames('telegram_detected_tokens').includes('fomo_holders')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN fomo_holders INTEGER');
     }
     if (!colNames('telegram_detected_tokens').includes('age_minutes')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN age_minutes INTEGER');
@@ -521,7 +525,7 @@ export function saveDetectedToken(t) {
     // Update existing row with fresh telemetry data, but keep original detected_at and entry_market_cap_usd
     // Also update highest_market_cap_usd only if new value is higher (high water mark)
     const stmt = d.prepare(
-      'UPDATE telegram_detected_tokens SET chat_id = ?, chat_title = ?, symbol = ?, name = ?, market_cap_usd = ?, price_usd = ?, volume_24h_usd = ?, logo = ?, age_minutes = ?, created_at = ?, entry_market_cap_usd = COALESCE(entry_market_cap_usd, ?), highest_market_cap_usd = CASE WHEN highest_market_cap_usd IS NULL OR ? > highest_market_cap_usd THEN ? ELSE highest_market_cap_usd END WHERE id = ?'
+      'UPDATE telegram_detected_tokens SET chat_id = ?, chat_title = ?, symbol = ?, name = ?, market_cap_usd = ?, price_usd = ?, volume_24h_usd = ?, logo = ?, age_minutes = ?, created_at = ?, fomo_holders = COALESCE(?, fomo_holders), entry_market_cap_usd = COALESCE(entry_market_cap_usd, ?), highest_market_cap_usd = CASE WHEN highest_market_cap_usd IS NULL OR ? > highest_market_cap_usd THEN ? ELSE highest_market_cap_usd END WHERE id = ?'
     );
     stmt.run([
       t.chatId,
@@ -534,6 +538,7 @@ export function saveDetectedToken(t) {
       t.logo || null,
       t.ageMinutes ?? null,
       t.createdAt || null,
+      t.fomoHolders ?? null,
       t.marketCapUsd ?? null, // only set entry if null (first time)
       t.marketCapUsd ?? null, // for CASE comparison
       t.marketCapUsd ?? null, // for CASE assignment
@@ -545,7 +550,7 @@ export function saveDetectedToken(t) {
 
   // New token: insert
   const stmt = d.prepare(
-    'INSERT INTO telegram_detected_tokens (id, message_id, chat_id, chat_title, address, symbol, name, market_cap_usd, price_usd, volume_24h_usd, logo, axiom_callouts, axiom_callers, fomo_traders, kol_traders, community_callouts, pump_traders, axiom_traders, age_minutes, created_at, entry_market_cap_usd, highest_market_cap_usd, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO telegram_detected_tokens (id, message_id, chat_id, chat_title, address, symbol, name, market_cap_usd, price_usd, volume_24h_usd, logo, axiom_callouts, axiom_callers, fomo_traders, kol_traders, community_callouts, pump_traders, axiom_traders, fomo_holders, age_minutes, created_at, entry_market_cap_usd, highest_market_cap_usd, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   stmt.run([
     t.id,
@@ -566,6 +571,7 @@ export function saveDetectedToken(t) {
     t.communityCallouts ?? 0,
     t.pumpTraders ?? 0,
     t.axiomTraders ?? 0,
+    t.fomoHolders ?? null,
     t.ageMinutes ?? null,
     t.createdAt || null,
     t.marketCapUsd ?? null, // entry_market_cap_usd = market cap at first detection
@@ -608,6 +614,7 @@ export function getDetectedTokens({ chatId, limit = 50, offset = 0, since } = {}
     communityCallouts: r.community_callouts || 0,
     pumpTraders: r.pump_traders || 0,
     axiomTraders: r.axiom_traders || 0,
+    fomoHolders: r.fomo_holders,
     ageMinutes: r.age_minutes,
     createdAt: r.created_at,
     detectedAt: r.detected_at,
@@ -663,6 +670,14 @@ export function updateDetectedTokenAxiomTraders(address, count) {
   const d = requireDb();
   dirty = true;
   const stmt = d.prepare('UPDATE telegram_detected_tokens SET axiom_traders = ? WHERE address = ?');
+  stmt.run([count, address]);
+  stmt.free();
+}
+
+export function updateDetectedTokenFomoHolders(address, count) {
+  const d = requireDb();
+  dirty = true;
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET fomo_holders = ? WHERE address = ?');
   stmt.run([count, address]);
   stmt.free();
 }
