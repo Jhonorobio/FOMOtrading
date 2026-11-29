@@ -403,6 +403,42 @@ async function fetchFomoHolders(address) {
 }
 
 /**
+ * Fetch callout counts per platform from GMGN API (excludes gmgn platform).
+ * Returns { fomo, pump, axiom, twitter } counts or null on failure.
+ */
+async function fetchCallouts(address) {
+  try {
+    const client = await getGmgnCycleTLS();
+    const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=fomo,pump,axiom,twitter&limit=100`;
+    const resp = await client(url, {
+      client: 'chrome131',
+      headers: {
+        'Accept': 'application/json, text/plain, */*',
+        'Referer': 'https://gmgn.ai/',
+        'Origin': 'https://gmgn.ai',
+      },
+    }, 'GET');
+    if (resp.status !== 200) return null;
+
+    let data = resp.data;
+    if (typeof data === 'string') data = JSON.parse(data);
+    if (Buffer.isBuffer(data)) data = JSON.parse(data.toString('utf8'));
+
+    if (data.code !== 0 || !data.data?.list) return null;
+
+    const counts = { fomo: 0, pump: 0, axiom: 0, twitter: 0 };
+    for (const c of data.data.list) {
+      const platform = (c.platform || '').toLowerCase();
+      if (platform in counts) counts[platform]++;
+    }
+    return counts;
+  } catch (err) {
+    console.warn('[telegram-client] GMGN callouts fetch failed for', address.slice(0, 8), err.message);
+    return null;
+  }
+}
+
+/**
  * Fetch token info from telemetry.io and save to DB.
  */
 async function fetchTokenInfo(address, messageRecord) {
@@ -429,34 +465,35 @@ async function fetchTokenInfo(address, messageRecord) {
       return;
     }
 
-    // Reject tokens older than 1 hour (age > 60 minutes)
-    if (ageMinutes !== null && ageMinutes > 60) {
-      console.log(`[telegram-client] Rejected ${quote.symbol || address.slice(0, 8)}: age ${ageMinutes}min > 60min (created: ${quote.createdAt || 'from message'})`);
+    // Reject tokens older than 2 hours (age > 120 minutes)
+    if (ageMinutes !== null && ageMinutes > 120) {
+      console.log(`[telegram-client] Rejected ${quote.symbol || address.slice(0, 8)}: age ${ageMinutes}min > 120min (created: ${quote.createdAt || 'from message'})`);
       return;
     }
 
     // Fetch all GMGN filters in parallel
-    const [axiomRes, fomoRes, kolRes, communityRes, pumpRes, axiomTradersRes, fomoHoldersRes] = await Promise.all([
-      fetchAxiomCallouts(address),
+    const [fomoRes, kolRes, pumpRes, axiomTradersRes, fomoHoldersRes, calloutsRes] = await Promise.all([
       fetchFomoTraders(address),
       fetchKolTraders(address),
-      fetchCommunityCallouts(address),
       fetchPumpTraders(address),
       fetchAxiomTraders(address),
       fetchFomoHolders(address),
+      fetchCallouts(address),
     ]);
 
-    const axiomCallouts = axiomRes?.count || 0;
     const fomoTraders = fomoRes?.count || 0;
     const kolTraders = kolRes?.count || 0;
-    const communityCallouts = communityRes?.count || 0;
     const pumpTraders = pumpRes?.count || 0;
     const axiomTraders = axiomTradersRes?.count || 0;
     const fomoHolders = fomoHoldersRes?.count ?? null;
+    const calloutFomo = calloutsRes?.fomo || 0;
+    const calloutPump = calloutsRes?.pump || 0;
+    const calloutAxiom = calloutsRes?.axiom || 0;
+    const calloutTwitter = calloutsRes?.twitter || 0;
 
-    // Reject if no Axiom activity (need at least 1 Axiom callout or Axiom trader)
-    if (axiomCallouts === 0 && axiomTraders === 0) {
-      console.log(`[telegram-client] Rejected ${quote.symbol || address.slice(0, 8)}: no Axiom callouts or Axiom traders`);
+    // Accept if: at least 1 Axiom trader OR at least 8 FOMO callouts
+    if (axiomTraders === 0 && calloutFomo < 8) {
+      console.log(`[telegram-client] Rejected ${quote.symbol || address.slice(0, 8)}: no Axiom traders and FOMO callouts < 8 (got ${calloutFomo})`);
       return;
     }
 
@@ -474,19 +511,23 @@ async function fetchTokenInfo(address, messageRecord) {
       logo: quote.imageUrl || null,
       ageMinutes,
       createdAt: quote.createdAt || null,
-      axiomCallouts,
-      axiomCallers: axiomRes?.callers || null,
+      axiomCallouts: 0,
+      axiomCallers: null,
       fomoTraders,
       kolTraders,
-      communityCallouts,
+      communityCallouts: 0,
       pumpTraders,
       axiomTraders,
       fomoHolders,
+      calloutFomo,
+      calloutPump,
+      calloutAxiom,
+      calloutTwitter,
       detectedAt: messageRecord.date || Date.now(),
     };
 
     saveDetectedToken(detected);
-    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | Axiom:${axiomCallouts} FOMO:${fomoTraders} KOL:${kolTraders} Comm:${communityCallouts} Pump:${pumpTraders} AxiomT:${axiomTraders}`);
+    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | FOMO:${fomoTraders} KOL:${kolTraders} Pump:${pumpTraders} AxiomT:${axiomTraders} Holders:${fomoHolders} Callouts(f:${calloutFomo} p:${calloutPump} a:${calloutAxiom} t:${calloutTwitter})`);
 
     // Send Telegram notification for detected token (only once per 24h)
     if (!isTelegramTokenNotified(address)) {
@@ -502,34 +543,35 @@ async function fetchTokenInfo(address, messageRecord) {
     // Parse age from message
     const ageMinutes = extractAgeMinutes(messageRecord.text || '');
 
-    // Reject tokens older than 1 hour (age > 60 minutes)
-    if (ageMinutes !== null && ageMinutes > 60) {
-      console.log(`[telegram-client] Rejected ${address.slice(0, 8)}: age ${ageMinutes}min > 60min (no telemetry)`);
+    // Reject tokens older than 2 hours (age > 120 minutes)
+    if (ageMinutes !== null && ageMinutes > 120) {
+      console.log(`[telegram-client] Rejected ${address.slice(0, 8)}: age ${ageMinutes}min > 120min (no telemetry)`);
       return;
     }
 
     // Fetch all GMGN filters in parallel (even without telemetry)
-    const [axiomRes, fomoRes, kolRes, communityRes, pumpRes, axiomTradersRes, fomoHoldersRes] = await Promise.all([
-      fetchAxiomCallouts(address),
+    const [fomoRes, kolRes, pumpRes, axiomTradersRes, fomoHoldersRes, calloutsRes] = await Promise.all([
       fetchFomoTraders(address),
       fetchKolTraders(address),
-      fetchCommunityCallouts(address),
       fetchPumpTraders(address),
       fetchAxiomTraders(address),
       fetchFomoHolders(address),
+      fetchCallouts(address),
     ]);
 
-    const axiomCallouts = axiomRes?.count || 0;
     const fomoTraders = fomoRes?.count || 0;
     const kolTraders = kolRes?.count || 0;
-    const communityCallouts = communityRes?.count || 0;
     const pumpTraders = pumpRes?.count || 0;
     const axiomTraders = axiomTradersRes?.count || 0;
     const fomoHolders = fomoHoldersRes?.count ?? null;
+    const calloutFomo = calloutsRes?.fomo || 0;
+    const calloutPump = calloutsRes?.pump || 0;
+    const calloutAxiom = calloutsRes?.axiom || 0;
+    const calloutTwitter = calloutsRes?.twitter || 0;
 
-    // Reject if no Axiom activity (need at least 1 Axiom callout or Axiom trader)
-    if (axiomCallouts === 0 && axiomTraders === 0) {
-      console.log(`[telegram-client] Rejected ${address.slice(0, 8)}: no Axiom callouts or Axiom traders (no telemetry)`);
+    // Reject if no Axiom traders and less than 8 FOMO callouts
+    if (axiomTraders === 0 && calloutFomo < 8) {
+      console.log(`[telegram-client] Rejected ${address.slice(0, 8)}: no Axiom traders and FOMO callouts < 8 (no telemetry)`);
       return;
     }
 
@@ -548,18 +590,22 @@ async function fetchTokenInfo(address, messageRecord) {
       logo: null,
       ageMinutes,
       createdAt: null,
-      axiomCallouts,
-      axiomCallers: axiomRes?.callers || null,
+      axiomCallouts: 0,
+      axiomCallers: null,
       fomoTraders,
       kolTraders,
-      communityCallouts,
+      communityCallouts: 0,
       pumpTraders,
       axiomTraders,
       fomoHolders,
+      calloutFomo,
+      calloutPump,
+      calloutAxiom,
+      calloutTwitter,
       detectedAt: messageRecord.date || Date.now(),
     };
     saveDetectedToken(detected);
-    console.log(`[telegram-client] Token saved (no telemetry): ${address.slice(0, 8)} - ${err.message} | Axiom:${axiomCallouts} FOMO:${fomoTraders} KOL:${kolTraders} Comm:${communityCallouts} Pump:${pumpTraders} AxiomT:${axiomTraders}`);
+    console.log(`[telegram-client] Token saved (no telemetry): ${address.slice(0, 8)} - ${err.message} | FOMO:${fomoTraders} KOL:${kolTraders} Pump:${pumpTraders} AxiomT:${axiomTraders}`);
 
     // Send Telegram notification for detected token (only once per 24h)
     if (!isTelegramTokenNotified(address)) {
@@ -584,22 +630,28 @@ async function sendDetectedTokenNotification(t) {
   const price = t.priceUsd ? `$${Number(t.priceUsd).toFixed(6)}` : '—';
   const vol = t.volume24hUsd ? formatMarketCap(t.volume24hUsd) : '—';
   const age = t.ageMinutes != null ? `${t.ageMinutes}m` : '—';
-  const axiom = t.axiomCallouts || 0;
   const fomo = t.fomoTraders || 0;
   const kol = t.kolTraders || 0;
-  const community = t.communityCallouts || 0;
   const pump = t.pumpTraders || 0;
   const axiomT = t.axiomTraders || 0;
   const fomoHolders = t.fomoHolders;
+  const calloutFomo = t.calloutFomo || 0;
+  const calloutPump = t.calloutPump || 0;
+  const calloutAxiom = t.calloutAxiom || 0;
+  const calloutTwitter = t.calloutTwitter || 0;
 
   const filters = [];
-  if (axiom > 0) filters.push(`Axiom: ${axiom} calls`);
   if (fomo > 0) filters.push(`FOMO: ${fomo} buyers`);
   if (kol > 0) filters.push(`KOL: ${kol}`);
-  if (community > 0) filters.push(`Community: ${community}`);
   if (pump > 0) filters.push(`Pump: ${pump}`);
   if (axiomT > 0) filters.push(`AxiomT: ${axiomT}`);
   if (fomoHolders != null) filters.push(`Holders: ${fomoHolders}`);
+  const callouts = [];
+  if (calloutFomo > 0) callouts.push(`FOMO:${calloutFomo}`);
+  if (calloutPump > 0) callouts.push(`Pump:${calloutPump}`);
+  if (calloutAxiom > 0) callouts.push(`Axiom:${calloutAxiom}`);
+  if (calloutTwitter > 0) callouts.push(`Twitter:${calloutTwitter}`);
+  if (callouts.length > 0) filters.push(`Calls: ${callouts.join(' ')}`);
 
   const msg = `🔔 <b>Nuevo token detectado en Telegram</b>\n` +
     `Canal: ${t.chatTitle || t.chatId}\n` +

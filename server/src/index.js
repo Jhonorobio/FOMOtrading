@@ -357,15 +357,15 @@ app.get('/api/telegram/detected-tokens', async (req, res, next) => {
       console.log(`[api/telegram/detected-tokens] Deleted ${t.symbol || t.address.slice(0, 8)}: market cap $${t.marketCapUsd} < $10,000`);
     }
 
-    // Delete tokens older than 1 hour (age > 60 minutes)
-    const tooOld = tokens.filter((t) => t.ageMinutes != null && t.ageMinutes > 60);
+    // Delete tokens older than 2 hours (age > 120 minutes)
+    const tooOld = tokens.filter((t) => t.ageMinutes != null && t.ageMinutes > 120);
     for (const t of tooOld) {
       deleteDetectedTokenByAddress(t.address);
-      console.log(`[api/telegram/detected-tokens] Deleted ${t.symbol || t.address.slice(0, 8)}: age ${t.ageMinutes}min > 60min`);
+      console.log(`[api/telegram/detected-tokens] Deleted ${t.symbol || t.address.slice(0, 8)}: age ${t.ageMinutes}min > 120min`);
     }
 
     // Filter out deleted tokens from response
-    const filtered = tokens.filter((t) => !(t.marketCapUsd != null && t.marketCapUsd < 10000) && !(t.ageMinutes != null && t.ageMinutes > 60));
+    const filtered = tokens.filter((t) => !(t.marketCapUsd != null && t.marketCapUsd < 10000) && !(t.ageMinutes != null && t.ageMinutes > 120));
 
     res.json({
       tokens: filtered,

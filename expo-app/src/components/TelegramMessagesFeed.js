@@ -139,17 +139,11 @@ export default function TelegramMessagesFeed({ onTokenPress }) {
               <Text numberOfLines={1} style={k.cardName}>{t.name || 'Token desconocido'}</Text>
               <View style={k.cardMeta}>
                 <Text style={k.cardTime}>{formatTime(t.detectedAt)}</Text>
-                {t.axiomCallouts > 0 ? (
-                  <Text style={k.cardAxiom}>Axiom: {t.axiomCallouts}</Text>
-                ) : null}
                 {t.fomoTraders > 0 ? (
                   <Text style={k.cardFomo}>FOMO: {t.fomoTraders}</Text>
                 ) : null}
                 {t.kolTraders > 0 ? (
                   <Text style={k.cardKol}>KOL: {t.kolTraders}</Text>
-                ) : null}
-                {t.communityCallouts > 0 ? (
-                  <Text style={k.cardCommunity}>GMGNC: {t.communityCallouts}</Text>
                 ) : null}
                 {t.pumpTraders > 0 ? (
                   <Text style={k.cardPump}>Pump: {t.pumpTraders}</Text>
@@ -159,6 +153,16 @@ export default function TelegramMessagesFeed({ onTokenPress }) {
                 ) : null}
                 {t.fomoHolders != null ? (
                   <Text style={k.cardFomoHolders}>Holders: {t.fomoHolders}</Text>
+                ) : null}
+                {t.calloutFomo > 0 || t.calloutPump > 0 || t.calloutAxiom > 0 || t.calloutTwitter > 0 ? (
+                  <Text style={k.cardCallouts}>
+                    Calls: {[
+                      t.calloutFomo > 0 ? `F:${t.calloutFomo}` : null,
+                      t.calloutPump > 0 ? `P:${t.calloutPump}` : null,
+                      t.calloutAxiom > 0 ? `A:${t.calloutAxiom}` : null,
+                      t.calloutTwitter > 0 ? `T:${t.calloutTwitter}` : null,
+                    ].filter(Boolean).join(' ')}
+                  </Text>
                 ) : null}
               </View>
             </View>
@@ -216,6 +220,7 @@ const k = StyleSheet.create({
   cardPump: { color: C.green, fontSize: 10, marginTop: 2, fontWeight: '600' },
   cardAxiomTraders: { color: C.paper, fontSize: 10, marginTop: 2, fontWeight: '600' },
   cardFomoHolders: { color: C.text2, fontSize: 10, marginTop: 2, fontWeight: '600' },
+  cardCallouts: { color: C.text, fontSize: 10, marginTop: 2, fontWeight: '600' },
   linkBtn: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg3 },
   linkText: { color: C.text2, fontSize: 14 },
   foot: { color: C.text3, fontSize: 11, textAlign: 'center', marginTop: 10 },
