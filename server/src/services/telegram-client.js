@@ -483,11 +483,15 @@ async function fetchTokenInfo(address, messageRecord) {
       ageMinutes = extractAgeMinutes(messageRecord.text || '');
     }
 
-    // Reject tokens with market cap < $42,000
-    const mc = quote.marketCapUsd || 0;
-    if (mc > 0 && mc < 42000) {
-      console.log(`[telegram-client] Rejected ${quote.symbol || address.slice(0, 8)}: market cap $${mc} < $42,000`);
-      return;
+    const isTracked = TRACKED_CHANNELS.includes(String(messageRecord.chatId).replace(/^-100/, ''));
+
+    // Reject tokens with market cap < $42,000 (only for non-tracked channels)
+    if (!isTracked) {
+      const mc = quote.marketCapUsd || 0;
+      if (mc > 0 && mc < 42000) {
+        console.log(`[telegram-client] Rejected ${quote.symbol || address.slice(0, 8)}: market cap $${mc} < $42,000 (non-tracked channel)`);
+        return;
+      }
     }
 
     // Reject tokens older than 2 hours (age > 120 minutes)
@@ -518,8 +522,6 @@ async function fetchTokenInfo(address, messageRecord) {
 
     // No callout-based rejection: all tokens that pass market cap + age filters are saved
     // Callout filters are re-checked every 2s in the endpoint
-
-    const isTracked = TRACKED_CHANNELS.includes(String(messageRecord.chatId).replace(/^-100/, ''));
 
     const detected = {
       id: `${messageRecord.id}_${address}`,
