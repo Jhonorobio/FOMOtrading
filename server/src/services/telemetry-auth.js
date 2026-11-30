@@ -137,7 +137,10 @@ export function getAccessToken({ force = false } = {}) {
       }
 
       accessToken = newAccessToken;
-      accessExpMs = decodeExp(newAccessToken) || Date.now() + 3_600_000;
+      const decodedExp = decodeExp(newAccessToken);
+      // telemetry.io tokens are not standard JWTs; decodeExp returns 0 for them.
+      // Fall back to 30 minutes (typical access token lifetime for telemetry.io).
+      accessExpMs = decodedExp || Date.now() + 30 * 60 * 1000;
 
       if (newRefreshToken && newRefreshToken !== rt) {
         store.set('refresh_token', newRefreshToken);
@@ -160,6 +163,7 @@ export function getAccessToken({ force = false } = {}) {
 export function invalidateAccessToken() {
   accessToken = null;
   accessExpMs = 0;
+  inflight = null;
 }
 
 /** Save a refresh token (e.g. seeded manually into a deployment). */
@@ -173,14 +177,14 @@ export function setRefreshToken(token) {
 /** Save a direct access token (used as-is, no refresh). */
 export function setDirectAccessToken(token) {
   accessToken = token;
-  accessExpMs = Date.now() + 86_400_000;
+  accessExpMs = Date.now() + 30 * 60 * 1000; // 30 min (typical telemetry.io token lifetime)
 }
 
 // Initialize direct access token from env on module load
 const _directToken = process.env.TELEMETRY_ACCESS_TOKEN;
 if (_directToken) {
   accessToken = _directToken;
-  accessExpMs = Date.now() + 86_400_000; // 24h
+  accessExpMs = Date.now() + 30 * 60 * 1000; // 30 min (typical telemetry.io token lifetime)
   console.log('[telemetry-auth] Loaded TELEMETRY_ACCESS_TOKEN from env');
 }
 

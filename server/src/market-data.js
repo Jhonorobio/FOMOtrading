@@ -3,41 +3,209 @@
  * Primary and only source: telemetry.io (live prices, batch-capable, requires Bearer token).
  * Access token is set via TELEMETRY_ACCESS_TOKEN env var or POST /api/market/telemetry/token.
  * When it expires (401), set a new one via the API endpoint — no server restart needed.
- * No DexScreener, no connection to FOMO's private trading endpoints.
+ *
+ * Uses CycleTLS (Chrome fingerprint) to avoid strict rate limiting on non-browser clients.
+ * Uses a centralized batch manager: all callers share a single telemetry HTTP request
+ * per cycle. Addresses are collected over a short window (BATCH_DELAY_MS) and fetched
+ * in one batch. Results are cached for CACHE_TTL_MS to avoid redundant requests.
  */
 const TELEMETRY_BASE = 'https://app.telemetry.io/data/market_data_batch';
+const REFRESH_URL = 'https://app.telemetry.io/v1/auth/refresh';
 
 import { getAccessToken, invalidateAccessToken, telemetryAuthStatus } from './services/telemetry-auth.js';
 
 /** In-memory cache of token logos as data: URLs (chain:address -> dataUrl). */
 const logoCache = new Map();
 
+/** CycleTLS instance (reusable). */
+let cycleTLSInstance = null;
+async function getCycleTLS() {
+  if (!cycleTLSInstance) {
+    const initCycleTLS = (await import('cycletls')).default;
+    cycleTLSInstance = await initCycleTLS();
+  }
+  return cycleTLSInstance;
+}
+
+/* ---------------------------------------------------------------- */
+/* Centralized batch manager                                        */
+/* ---------------------------------------------------------------- */
+
+const CACHE_TTL_MS = 3000;   // cache quotes for 3 seconds (CycleTLS allows ~10 req/6s, 3s is safe)
+const BATCH_DELAY_MS = 50;   // collect addresses for 50ms before making request
+
+const quoteCache = new Map(); // address -> { quote, fetchedAt }
+let pendingAddresses = new Set();
+let batchTimer = null;
+let batchResolvers = new Map(); // address -> [{resolve, reject}]
+
+/** Schedule a batch fetch if not already scheduled. */
+function scheduleBatch() {
+  if (batchTimer) return;
+  batchTimer = setTimeout(() => {
+    executeBatch();
+  }, BATCH_DELAY_MS);
+}
+
+/** Execute the batch fetch for all pending addresses. */
+async function executeBatch() {
+  batchTimer = null;
+  const addresses = [...pendingAddresses];
+  pendingAddresses.clear();
+
+  if (addresses.length === 0) return;
+
+  // Snapshot resolvers
+  const resolversSnapshot = new Map(batchResolvers);
+  batchResolvers.clear();
+
+  let results = {};
+  let batchError = null;
+  let retryAfterMs = 0;
+  try {
+    const token = await getAccessToken();
+    const client = await getCycleTLS();
+    const qs = `mint=${encodeURIComponent(addresses.join(','))}`;
+    const url = `${TELEMETRY_BASE}?${qs}`;
+    const resp = await client(url, {
+      client: 'chrome131',
+      headers: {
+        'Accept': 'application/json',
+        'Authorization': `Bearer ${token}`,
+      },
+    }, 'GET');
+
+    if (resp.status === 401 || resp.status === 403) {
+      invalidateAccessToken();
+      throw new Error(`TELEMETRY_ERROR:${resp.status}`);
+    }
+    if (resp.status === 429) {
+      const retryAfter = resp.headers?.['retry-after'] || resp.headers?.['Retry-After'];
+      retryAfterMs = retryAfter ? Number(retryAfter) * 1000 : 6000;
+      console.warn('[market-data] telemetry.io returned 429, retry after', retryAfterMs / 1000, 's');
+      throw new Error('TELEMETRY_ERROR:429');
+    }
+    if (resp.status !== 200) {
+      throw new Error(`TELEMETRY_ERROR:${resp.status}`);
+    }
+
+    // Parse response (CycleTLS may return parsed object or raw bytes)
+    let batch;
+    const raw = resp.data;
+    if (raw && typeof raw === 'object' && !Buffer.isBuffer(raw)) {
+      batch = raw;
+    } else {
+      const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw ?? '');
+      batch = JSON.parse(text);
+    }
+
+    const items = Array.isArray(batch) ? batch : batch.data ?? batch.items ?? {};
+    for (const item of items) {
+      const addr = String(item.mint ?? item.address ?? '');
+      const q = normalizeTelemetryItem(item, addr);
+      if (q) {
+        quoteCache.set(addr, { quote: q, fetchedAt: Date.now() });
+        results[addr] = q;
+      }
+    }
+  } catch (err) {
+    console.error('[market-data] batch fetch failed:', err.message);
+    batchError = err;
+    // Don't cache on error
+  }
+
+  // Resolve all pending promises
+  for (const addr of addresses) {
+    const resolvers = resolversSnapshot.get(addr) || [];
+    if (batchError) {
+      for (const { reject } of resolvers) {
+        if (reject) reject(batchError);
+      }
+    } else {
+      const quote = results[addr] || null;
+      for (const { resolve } of resolvers) {
+        resolve(quote);
+      }
+    }
+  }
+}
+
+/** Request a quote for a single address. Uses cache + batch manager. */
+function requestQuote(address) {
+  // Check cache first
+  const cached = quoteCache.get(address);
+  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    return Promise.resolve(cached.quote);
+  }
+
+  // Add to pending batch
+  pendingAddresses.add(address);
+
+  return new Promise((resolve, reject) => {
+    if (!batchResolvers.has(address)) {
+      batchResolvers.set(address, []);
+    }
+    batchResolvers.get(address).push({ resolve, reject });
+
+    scheduleBatch();
+  });
+}
+
+/** Request quotes for multiple addresses. Uses cache + batch manager. */
+function requestQuotes(addresses) {
+  const result = {};
+  const toFetch = [];
+
+  for (const addr of addresses) {
+    const cached = quoteCache.get(addr);
+    if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+      if (cached.quote) result[addr] = cached.quote;
+    } else {
+      toFetch.push(addr);
+    }
+  }
+
+  if (toFetch.length === 0) {
+    return Promise.resolve(result);
+  }
+
+  // Add all to pending batch
+  for (const addr of toFetch) {
+    pendingAddresses.add(addr);
+  }
+
+  return new Promise((resolve, reject) => {
+    // Register resolvers for each address
+    const pendingCount = toFetch.length;
+    let resolvedCount = 0;
+    let hasError = false;
+
+    for (const addr of toFetch) {
+      if (!batchResolvers.has(addr)) {
+        batchResolvers.set(addr, []);
+      }
+      batchResolvers.get(addr).push({
+        resolve: (quote) => {
+          if (quote) result[addr] = quote;
+          resolvedCount++;
+          if (resolvedCount >= pendingCount && !hasError) {
+            resolve(result);
+          }
+        },
+        reject: (err) => {
+          hasError = true;
+          reject(err);
+        },
+      });
+    }
+
+    scheduleBatch();
+  });
+}
+
 /* ---------------------------------------------------------------- */
 /* Telemetry.io                                                     */
 /* ---------------------------------------------------------------- */
-
-/** Fetch quotes for one or more mints from telemetry.io in a single batch request. */
-async function fetchTelemetryBatch(mints) {
-  const token = await getAccessToken();
-  if (!mints.length) return {};
-  const qs = `mint=${encodeURIComponent(mints.join(','))}`;
-  const url = `${TELEMETRY_BASE}?${qs}`;
-  const res = await fetch(url, {
-    headers: {
-      Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-  });
-  if (!res.ok) {
-    if (res.status === 401 || res.status === 403) invalidateAccessToken();
-    if (res.status === 429) {
-      console.warn('[market-data] telemetry.io returned 429 (rate limited)');
-      throw new Error('TELEMETRY_ERROR:429');
-    }
-    throw new Error(`TELEMETRY_ERROR:${res.status}`);
-  }
-  return await res.json();
-}
 
 /** Normalise a telemetry.io response item into the Quote shape the extension expects. */
 function normalizeTelemetryItem(item, address) {
@@ -47,7 +215,7 @@ function normalizeTelemetryItem(item, address) {
 
   const symbol = item.symbol || address.slice(0, 6).toUpperCase();
 
-  // Creation timestamp (nanoseconds -> ISO string)
+  // Graduation/creation timestamp (nanoseconds -> ISO string)
   // Primary: created (token creation), Fallback: has_graduated_timestamp
   let createdAt = null;
   const createdTs = item.created || item.has_graduated_timestamp;
@@ -79,125 +247,70 @@ function normalizeTelemetryItem(item, address) {
 /* Public API                                                       */
 /* ---------------------------------------------------------------- */
 
-// In-memory cache of last known quotes (address -> quote) for stale fallback on 429
-const quoteCache = new Map();
-
 export async function fetchQuote(chainId, address) {
-  let lastErr;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const batch = await fetchTelemetryBatch([address]);
-      const items = Array.isArray(batch) ? batch : batch.data ?? batch.items ?? {};
-      const item = Array.isArray(items)
-        ? items.find((i) => String(i.mint ?? i.address ?? '').toLowerCase() === address.toLowerCase())
-        : items;
-      const q = normalizeTelemetryItem(item, address);
-      if (q) {
-        quoteCache.set(address, q);
-        return q;
-      }
-      throw new Error('ASSET_NOT_FOUND');
-    } catch (err) {
-      lastErr = err;
-      if (err.message === 'ASSET_NOT_FOUND') throw err;
-      if (err.message.includes('TELEMETRY_ERROR:429') || err.message.includes('TELEMETRY refresh failed: HTTP 429') || err.message.includes('rate limited')) {
-        // Rate limited: return stale cached quote if available
-        const cached = quoteCache.get(address);
-        if (cached) {
-          console.warn('[market-data] returning stale cached quote for', address, 'due to 429');
-          return { ...cached, stale: true };
-        }
-        throw new Error('MARKET_DATA_RATE_LIMITED');
-      }
-      if (err.message.includes('TELEMETRY_ERROR:401') || err.message.includes('TELEMETRY_ERROR:403')) {
-        // Check if it's a refresh token issue (not a data access token issue)
-        if (err.message.includes('TELEMETRY refresh failed') || err.message === 'TELEMETRY_ERROR:401') {
-          // Refresh/access token is invalid or expired - don't retry, throw clear error
-          console.error('[market-data] Access token expired or invalid. Get a new token from app.telemetry.io and set via POST /api/market/telemetry/token or TELEMETRY_ACCESS_TOKEN env var.');
-          throw new Error('TELEMETRY_AUTH_INVALID');
-        }
-        invalidateAccessToken();
-        continue;
-      }
-      throw err;
-    }
+  try {
+    const quote = await requestQuote(address);
+    if (quote) return quote;
+    throw new Error('ASSET_NOT_FOUND');
+  } catch (err) {
+    if (err.message.includes('TELEMETRY_ERROR:429')) throw new Error('MARKET_DATA_RATE_LIMITED');
+    if (err.message.includes('TELEMETRY_ERROR:401') || err.message.includes('TELEMETRY_ERROR:403')) throw new Error('TELEMETRY_AUTH_INVALID');
+    throw err;
   }
-  throw lastErr || new Error('TELEMETRY_ERROR:unknown');
 }
 
 export async function fetchQuotesBatch(addresses) {
   if (!addresses.length) return {};
-
-  let lastErr;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const batch = await fetchTelemetryBatch(addresses);
-      const items = Array.isArray(batch) ? batch : batch.data ?? batch.items ?? {};
-      const map = {};
-      for (const item of items) {
-        const addr = String(item.mint ?? item.address ?? '');
-        const q = normalizeTelemetryItem(item, addr);
-        if (q) map[addr] = q;
-      }
-      return map;
-    } catch (err) {
-      lastErr = err;
-      if (err.message.includes('TELEMETRY_ERROR:429') || err.message.includes('TELEMETRY refresh failed: HTTP 429') || err.message.includes('rate limited')) {
-        console.warn('[market-data] fetchQuotesBatch rate limited (429)');
-        return {};
-      }
-      if (err.message.includes('TELEMETRY_ERROR:401') || err.message.includes('TELEMETRY_ERROR:403')) {
-        if (err.message.includes('TELEMETRY refresh failed') || err.message === 'TELEMETRY_ERROR:401') {
-          console.error('[market-data] Access token expired or invalid. Get a new token from app.telemetry.io.');
-          return {};
-        }
-        invalidateAccessToken();
-        continue;
-      }
-      // No hay credenciales de telemetry o error no recuperable: devolver vacío
-      // para que /api/tokens no falle y la extensión muestre lista vacía en lugar de error.
+  try {
+    const result = await requestQuotes(addresses);
+    return result || {};
+  } catch (err) {
+    if (err.message.includes('TELEMETRY_ERROR:429')) {
+      console.warn('[market-data] fetchQuotesBatch rate limited (429)');
+    } else {
       console.error('[market-data] fetchQuotesBatch failed:', err.message);
-      return {};
     }
+    return {};
   }
-  return {};
 }
 
 export async function fetchTokenLogo(address) {
-  let lastErr;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // Check cache first
+  const cached = quoteCache.get(address);
+  if (cached && cached.quote?.imageUrl) {
     try {
-      const batch = await fetchTelemetryBatch([address]);
-      const items = Array.isArray(batch) ? batch : batch.data ?? batch.items ?? {};
-      const item = Array.isArray(items)
-        ? items.find((i) => String(i.mint ?? i.address ?? '').toLowerCase() === address.toLowerCase())
-        : items;
-      const imageUrl = item?.image || item?.imageUrl;
-      if (!imageUrl) return null;
-
-      const res = await fetch(imageUrl);
+      const res = await fetch(cached.quote.imageUrl);
       if (!res.ok) return null;
       const buffer = Buffer.from(await res.arrayBuffer());
       const contentType = res.headers.get('content-type') || 'image/png';
-      const base64 = buffer.toString('base64');
-      const dataUrl = `data:${contentType};base64,${base64}`;
-
+      const dataUrl = `data:${contentType};base64,${buffer.toString('base64')}`;
       logoCache.set(address, dataUrl);
       return dataUrl;
-    } catch (err) {
-      lastErr = err;
-      if (err.message.includes('TELEMETRY_ERROR:401') || err.message.includes('TELEMETRY_ERROR:403')) {
-        if (err.message.includes('TELEMETRY refresh failed') || err.message === 'TELEMETRY_ERROR:401') {
-          console.error('[market-data] Access token expired or invalid. Get a new token from app.telemetry.io.');
-          return {};
-        }
-        invalidateAccessToken();
-        continue;
-      }
+    } catch {
       return null;
     }
   }
-  return null;
+
+  // Fetch quote to get image URL
+  let quote;
+  try {
+    quote = await requestQuote(address);
+  } catch {
+    return null;
+  }
+  if (!quote?.imageUrl) return null;
+
+  try {
+    const res = await fetch(quote.imageUrl);
+    if (!res.ok) return null;
+    const buffer = Buffer.from(await res.arrayBuffer());
+    const contentType = res.headers.get('content-type') || 'image/png';
+    const dataUrl = `data:${contentType};base64,${buffer.toString('base64')}`;
+    logoCache.set(address, dataUrl);
+    return dataUrl;
+  } catch {
+    return null;
+  }
 }
 
 export { telemetryAuthStatus, invalidateAccessToken };
