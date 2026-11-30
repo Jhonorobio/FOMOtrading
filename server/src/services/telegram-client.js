@@ -565,81 +565,9 @@ async function fetchTokenInfo(address, messageRecord) {
       console.log(`[telegram-client] Skipping notification for ${quote.symbol || address.slice(0, 8)}: already notified within 24h`);
     }
   } catch (err) {
-    // Parse age from message
-    const ageMinutes = extractAgeMinutes(messageRecord.text || '');
-
-    // Reject tokens older than 2 hours (age > 120 minutes)
-    if (ageMinutes !== null && ageMinutes > 120) {
-      console.log(`[telegram-client] Rejected ${address.slice(0, 8)}: age ${ageMinutes}min > 120min (no telemetry)`);
-      return;
-    }
-
-    // Fetch all GMGN filters in parallel (even without telemetry)
-    const [fomoRes, kolRes, pumpRes, axiomTradersRes, fomoHoldersRes, calloutsRes] = await Promise.all([
-      fetchFomoTraders(address),
-      fetchKolTraders(address),
-      fetchPumpTraders(address),
-      fetchAxiomTraders(address),
-      fetchFomoHolders(address),
-      fetchCallouts(address),
-    ]);
-
-    const fomoTraders = fomoRes?.count || 0;
-    const kolTraders = kolRes?.count || 0;
-    const pumpTraders = pumpRes?.count || 0;
-    const axiomTraders = axiomTradersRes?.count || 0;
-    const fomoHolders = fomoHoldersRes?.count ?? null;
-    const calloutFomo = calloutsRes?.fomo || 0;
-    const calloutAxiom = calloutsRes?.axiom || 0;
-    const calloutTwitter = calloutsRes?.twitter || 0;
-    const calloutTwitter10k = calloutsRes?.twitter10k || 0;
-
-    // No callout-based rejection: all tokens that pass basic filters are saved
-    // Callout filters are re-checked every 2s in the endpoint
-
-    // Still save the address even if telemetry fails
-    const detected = {
-      id: `${messageRecord.id}_${address}`,
-      messageId: messageRecord.id,
-      chatId: messageRecord.chatId,
-      chatTitle: messageRecord.chatTitle,
-      address,
-      symbol: null,
-      name: null,
-      marketCapUsd: null,
-      priceUsd: null,
-      volume24hUsd: null,
-      logo: null,
-      ageMinutes,
-      createdAt: null,
-      tracked: TRACKED_CHANNELS.includes(String(messageRecord.chatId).replace(/^-100/, '')),
-      axiomCallouts: 0,
-      axiomCallers: null,
-      fomoTraders,
-      kolTraders,
-      communityCallouts: 0,
-      pumpTraders,
-      axiomTraders,
-      fomoHolders,
-      calloutFomo,
-      calloutAxiom,
-      calloutTwitter,
-      calloutTwitter10k,
-      detectedAt: messageRecord.date || Date.now(),
-    };
-    saveDetectedToken(detected);
-    console.log(`[telegram-client] Token saved (no telemetry): ${address.slice(0, 8)} - ${err.message} | FOMO:${fomoTraders} KOL:${kolTraders} Pump:${pumpTraders} AxiomT:${axiomTraders}`);
-
-    // Send Telegram notification for detected token (only once per 24h)
-    if (!isTelegramTokenNotified(address)) {
-      sendDetectedTokenNotification(detected).then(() => {
-        markTelegramTokenNotified(address);
-      }).catch((e) => {
-        console.error('[telegram-client] Failed to send notification:', e.message);
-      });
-    } else {
-      console.log(`[telegram-client] Skipping notification for ${address.slice(0, 8)}: already notified within 24h`);
-    }
+    // Telemetry failed: skip this token (no market cap, no name, no useful data)
+    console.log(`[telegram-client] Skipped ${address.slice(0, 8)}: telemetry failed (${err.message})`);
+    return;
   }
 }
 

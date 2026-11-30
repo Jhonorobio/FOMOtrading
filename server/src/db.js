@@ -265,6 +265,9 @@ function migrate() {
     if (!colNames('telegram_detected_tokens').includes('callout_twitter_10k')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN callout_twitter_10k INTEGER DEFAULT 0');
     }
+    if (!colNames('telegram_detected_tokens').includes('tracked')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN tracked INTEGER DEFAULT 0');
+    }
     if (!colNames('telegram_detected_tokens').includes('fomo_holders')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN fomo_holders INTEGER');
     }
@@ -275,6 +278,9 @@ function migrate() {
     }
     if (!colNames('telegram_detected_tokens').includes('callout_twitter_10k')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN callout_twitter_10k INTEGER DEFAULT 0');
+    }
+    if (!colNames('telegram_detected_tokens').includes('tracked')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN tracked INTEGER DEFAULT 0');
     }
     if (!colNames('telegram_detected_tokens').includes('age_minutes')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN age_minutes INTEGER');
