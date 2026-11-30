@@ -110,6 +110,16 @@ export const api = {
     return request(`/api/telegram/detected-tokens${q ? `?${q}` : ''}`, { anonymous: true });
   },
   clearTelegramDetectedTokens: () => request('/api/telegram/detected-tokens', { method: 'DELETE' }),
+  trackerAll: (params = {}) => {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));
+    const q = qs.toString();
+    return request(`/api/tracker/all${q ? `?${q}` : ''}`, { anonymous: true });
+  },
+  trackerFiltered: (params = {}) => {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));
+    const q = qs.toString();
+    return request(`/api/tracker/filtered${q ? `?${q}` : ''}`, { anonymous: true });
+  },
 
   me: () => request('/api/me'),
   assetState: (chain, address) =>

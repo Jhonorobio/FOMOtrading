@@ -12,6 +12,7 @@ const TAB_ICONS = {
   portfolio: ['wallet', 'wallet-outline'],
   history: ['time', 'time-outline'],
   tokens: ['layers', 'layers-outline'],
+  tracker: ['analytics', 'analytics-outline'],
   settings: ['settings', 'settings-outline'],
 };
 
@@ -35,6 +36,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="portfolio" options={{ title: 'Portfolio' }} />
       <Tabs.Screen name="history" options={{ title: 'History' }} />
       <Tabs.Screen name="tokens" options={{ title: 'Tokens' }} />
+      <Tabs.Screen name="tracker" options={{ title: 'Tracker' }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
     </Tabs>
   );

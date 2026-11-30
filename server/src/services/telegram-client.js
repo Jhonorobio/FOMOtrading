@@ -35,6 +35,9 @@ let messageCount = 0;
 // Channels to monitor (empty = all)
 let monitoredChannels = [];
 
+// Tracked channels: tokens detected here get "tracked" status
+const TRACKED_CHANNELS = ['2270552242', '2589360530'];
+
 function loadSession() {
   // Priority: env var > file
   if (process.env.TELEGRAM_SESSION) return process.env.TELEGRAM_SESSION;
@@ -406,7 +409,7 @@ async function fetchFomoHolders(address) {
  * Fetch callout counts per platform from GMGN API (excludes gmgn platform).
  * Returns { fomo, pump, axiom, twitter } counts or null on failure.
  */
-async function fetchCallouts(address) {
+export async function fetchCallouts(address) {
   try {
     const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=fomo,axiom,twitter&limit=100`;
@@ -513,11 +516,10 @@ async function fetchTokenInfo(address, messageRecord) {
     const calloutTwitter = calloutsRes?.twitter || 0;
     const calloutTwitter10k = calloutsRes?.twitter10k || 0;
 
-    // Accept if: at least 8 unique FOMO callouts OR at least 5 unique Axiom callouts
-    if (calloutFomo < 8 && calloutAxiom < 5) {
-      console.log(`[telegram-client] Rejected ${quote.symbol || address.slice(0, 8)}: FOMO callouts ${calloutFomo} < 8 and Axiom callouts ${calloutAxiom} < 5`);
-      return;
-    }
+    // No callout-based rejection: all tokens that pass market cap + age filters are saved
+    // Callout filters are re-checked every 2s in the endpoint
+
+    const isTracked = TRACKED_CHANNELS.includes(String(messageRecord.chatId).replace(/^-100/, ''));
 
     const detected = {
       id: `${messageRecord.id}_${address}`,
@@ -533,6 +535,7 @@ async function fetchTokenInfo(address, messageRecord) {
       logo: quote.imageUrl || null,
       ageMinutes,
       createdAt: quote.createdAt || null,
+      tracked: isTracked,
       axiomCallouts: 0,
       axiomCallers: null,
       fomoTraders,
@@ -591,11 +594,8 @@ async function fetchTokenInfo(address, messageRecord) {
     const calloutTwitter = calloutsRes?.twitter || 0;
     const calloutTwitter10k = calloutsRes?.twitter10k || 0;
 
-    // Accept if: at least 8 unique FOMO callouts OR at least 5 unique Axiom callouts
-    if (calloutFomo < 8 && calloutAxiom < 5) {
-      console.log(`[telegram-client] Rejected ${address.slice(0, 8)}: FOMO callouts ${calloutFomo} < 8 and Axiom callouts ${calloutAxiom} < 5 (no telemetry)`);
-      return;
-    }
+    // No callout-based rejection: all tokens that pass basic filters are saved
+    // Callout filters are re-checked every 2s in the endpoint
 
     // Still save the address even if telemetry fails
     const detected = {
@@ -612,6 +612,7 @@ async function fetchTokenInfo(address, messageRecord) {
       logo: null,
       ageMinutes,
       createdAt: null,
+      tracked: TRACKED_CHANNELS.includes(String(messageRecord.chatId).replace(/^-100/, '')),
       axiomCallouts: 0,
       axiomCallers: null,
       fomoTraders,
