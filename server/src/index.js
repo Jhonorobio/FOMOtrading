@@ -442,12 +442,6 @@ app.get('/api/tracker/all', async (req, res, next) => {
         console.log(`[api/tracker/all] Deleted ${t.symbol || t.address.slice(0, 8)}: MC $${liveMc} < $5,000`);
         return null;
       }
-      const entryMc = t.entryMarketCapUsd ?? t.marketCapUsd ?? null;
-      let highestMc = t.highestMarketCapUsd ?? entryMc;
-      if (liveMc && liveMc > (highestMc || 0)) {
-        highestMc = liveMc;
-        updateDetectedTokenHighestMc(t.address, highestMc);
-      }
       const createdAt = q?.createdAt || t.createdAt || null;
       let ageMinutes = t.ageMinutes ?? null;
       if (createdAt) {
@@ -455,6 +449,18 @@ app.get('/api/tracker/all', async (req, res, next) => {
         if (Number.isFinite(createdMs) && createdMs > 0) {
           ageMinutes = Math.round((Date.now() - createdMs) / 60000);
         }
+      }
+      // Delete if age > 180 min (3 hours)
+      if (ageMinutes != null && ageMinutes > 180) {
+        deleteDetectedTokenByAddress(t.address);
+        console.log(`[api/tracker/all] Deleted ${t.symbol || t.address.slice(0, 8)}: age ${ageMinutes}min > 180min`);
+        return null;
+      }
+      const entryMc = t.entryMarketCapUsd ?? t.marketCapUsd ?? null;
+      let highestMc = t.highestMarketCapUsd ?? entryMc;
+      if (liveMc && liveMc > (highestMc || 0)) {
+        highestMc = liveMc;
+        updateDetectedTokenHighestMc(t.address, highestMc);
       }
       let mcChangePct = null;
       if (entryMc && highestMc && entryMc > 0) {
@@ -567,8 +573,8 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
           ageMinutes = Math.round((Date.now() - createdMs) / 60000);
         }
       }
-      // Filter: age <= 120 min AND (calloutFomo >= 8 OR calloutAxiom >= 5)
-      if (ageMinutes != null && ageMinutes > 120) return null;
+      // Filter: age <= 300 min (5h) AND (calloutFomo >= 8 OR calloutAxiom >= 5)
+      if (ageMinutes != null && ageMinutes > 300) return null;
       if ((t.calloutFomo || 0) < 8 && (t.calloutAxiom || 0) < 5) return null;
 
       let mcChangePct = null;

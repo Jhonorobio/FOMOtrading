@@ -79,7 +79,7 @@ export default function TrackerFeed({ mode = 'all' }) {
           <Text style={k.emptyTitle}>Sin tokens</Text>
           <Text style={k.emptySub}>
             {mode === 'filtered'
-              ? 'Ningún token cumple los filtros todavía (MC >= $5k, edad <= 2h, FOMO >= 8 o Axiom >= 5)'
+              ? 'Ningún token cumple los filtros todavía (MC >= $5k, edad <= 5h, FOMO >= 8 o Axiom >= 5)'
               : 'Esperando tokens de los canales monitoreados...'}
           </Text>
         </View>
