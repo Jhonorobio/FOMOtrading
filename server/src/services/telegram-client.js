@@ -409,7 +409,7 @@ async function fetchFomoHolders(address) {
 async function fetchCallouts(address) {
   try {
     const client = await getGmgnCycleTLS();
-    const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=fomo,pump,axiom,twitter&limit=100`;
+    const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=fomo,axiom,twitter&limit=100`;
     const resp = await client(url, {
       client: 'chrome131',
       headers: {
@@ -426,12 +426,34 @@ async function fetchCallouts(address) {
 
     if (data.code !== 0 || !data.data?.list) return null;
 
-    const counts = { fomo: 0, pump: 0, axiom: 0, twitter: 0 };
+    // Count unique users per platform
+    const fomoUsers = new Set();
+    const axiomUsers = new Set();
+    const twitter1kUsers = new Set();
+    const twitter10kUsers = new Set();
+
     for (const c of data.data.list) {
       const platform = (c.platform || '').toLowerCase();
-      if (platform in counts) counts[platform]++;
+      const author = c.author || {};
+      const userId = author.id || author.wallet || '';
+      const followers = author.followers || 0;
+
+      if (platform === 'fomo' && userId) {
+        fomoUsers.add(userId);
+      } else if (platform === 'axiom' && userId) {
+        axiomUsers.add(userId);
+      } else if (platform === 'twitter' && userId) {
+        if (followers >= 1000 && followers < 10000) twitter1kUsers.add(userId);
+        if (followers >= 10000) twitter10kUsers.add(userId);
+      }
     }
-    return counts;
+
+    return {
+      fomo: fomoUsers.size,
+      axiom: axiomUsers.size,
+      twitter: twitter1kUsers.size,
+      twitter10k: twitter10kUsers.size,
+    };
   } catch (err) {
     console.warn('[telegram-client] GMGN callouts fetch failed for', address.slice(0, 8), err.message);
     return null;
@@ -487,13 +509,13 @@ async function fetchTokenInfo(address, messageRecord) {
     const axiomTraders = axiomTradersRes?.count || 0;
     const fomoHolders = fomoHoldersRes?.count ?? null;
     const calloutFomo = calloutsRes?.fomo || 0;
-    const calloutPump = calloutsRes?.pump || 0;
     const calloutAxiom = calloutsRes?.axiom || 0;
     const calloutTwitter = calloutsRes?.twitter || 0;
+    const calloutTwitter10k = calloutsRes?.twitter10k || 0;
 
-    // Accept if: at least 1 Axiom trader OR at least 8 FOMO callouts
-    if (axiomTraders === 0 && calloutFomo < 8) {
-      console.log(`[telegram-client] Rejected ${quote.symbol || address.slice(0, 8)}: no Axiom traders and FOMO callouts < 8 (got ${calloutFomo})`);
+    // Accept if: at least 8 unique FOMO callouts OR at least 5 unique Axiom callouts
+    if (calloutFomo < 8 && calloutAxiom < 5) {
+      console.log(`[telegram-client] Rejected ${quote.symbol || address.slice(0, 8)}: FOMO callouts ${calloutFomo} < 8 and Axiom callouts ${calloutAxiom} < 5`);
       return;
     }
 
@@ -520,9 +542,9 @@ async function fetchTokenInfo(address, messageRecord) {
       axiomTraders,
       fomoHolders,
       calloutFomo,
-      calloutPump,
       calloutAxiom,
       calloutTwitter,
+      calloutTwitter10k,
       detectedAt: messageRecord.date || Date.now(),
     };
 
@@ -565,13 +587,13 @@ async function fetchTokenInfo(address, messageRecord) {
     const axiomTraders = axiomTradersRes?.count || 0;
     const fomoHolders = fomoHoldersRes?.count ?? null;
     const calloutFomo = calloutsRes?.fomo || 0;
-    const calloutPump = calloutsRes?.pump || 0;
     const calloutAxiom = calloutsRes?.axiom || 0;
     const calloutTwitter = calloutsRes?.twitter || 0;
+    const calloutTwitter10k = calloutsRes?.twitter10k || 0;
 
-    // Reject if no Axiom traders and less than 8 FOMO callouts
-    if (axiomTraders === 0 && calloutFomo < 8) {
-      console.log(`[telegram-client] Rejected ${address.slice(0, 8)}: no Axiom traders and FOMO callouts < 8 (no telemetry)`);
+    // Accept if: at least 8 unique FOMO callouts OR at least 5 unique Axiom callouts
+    if (calloutFomo < 8 && calloutAxiom < 5) {
+      console.log(`[telegram-client] Rejected ${address.slice(0, 8)}: FOMO callouts ${calloutFomo} < 8 and Axiom callouts ${calloutAxiom} < 5 (no telemetry)`);
       return;
     }
 
@@ -599,9 +621,9 @@ async function fetchTokenInfo(address, messageRecord) {
       axiomTraders,
       fomoHolders,
       calloutFomo,
-      calloutPump,
       calloutAxiom,
       calloutTwitter,
+      calloutTwitter10k,
       detectedAt: messageRecord.date || Date.now(),
     };
     saveDetectedToken(detected);
