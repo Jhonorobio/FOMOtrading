@@ -276,6 +276,8 @@ function migrate() {
     if (!colNames('telegram_detected_tokens').includes('filtered_at')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN filtered_at INTEGER');
     }
+    // Set tracked = 1 for tokens from tracked channels
+    exec("UPDATE telegram_detected_tokens SET tracked = 1 WHERE chat_id IN ('2270552242', '2589360530', '-1002270552242', '-1002589360530') OR REPLACE(chat_id, '-100', '') IN ('2270552242', '2589360530')");
     if (!colNames('telegram_detected_tokens').includes('fomo_holders')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN fomo_holders INTEGER');
     }
@@ -296,6 +298,8 @@ function migrate() {
     if (!colNames('telegram_detected_tokens').includes('filtered_at')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN filtered_at INTEGER');
     }
+    // Set tracked = 1 for tokens from tracked channels
+    exec("UPDATE telegram_detected_tokens SET tracked = 1 WHERE chat_id IN ('2270552242', '2589360530', '-1002270552242', '-1002589360530') OR REPLACE(chat_id, '-100', '') IN ('2270552242', '2589360530')");
     if (!colNames('telegram_detected_tokens').includes('age_minutes')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN age_minutes INTEGER');
     }
