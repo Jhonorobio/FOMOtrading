@@ -556,16 +556,16 @@ async function fetchTokenInfo(address, messageRecord) {
     saveDetectedToken(detected);
     console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | FOMO:${fomoTraders} KOL:${kolTraders} Pump:${pumpTraders} AxiomT:${axiomTraders} Holders:${fomoHolders} Callouts(f:${calloutFomo} a:${calloutAxiom} t:${calloutTwitter})`);
 
-    // Send Telegram notification for detected token (only once per 24h)
-    if (!isTelegramTokenNotified(address)) {
-      sendDetectedTokenNotification(detected).then(() => {
-        markTelegramTokenNotified(address);
-      }).catch((err) => {
-        console.error('[telegram-client] Failed to send notification:', err.message);
-      });
-    } else {
-      console.log(`[telegram-client] Skipping notification for ${quote.symbol || address.slice(0, 8)}: already notified within 24h`);
-    }
+    // DISABLED: notificaciones de pestaña Telegram desactivadas
+    // if (!isTelegramTokenNotified(address)) {
+    //   sendDetectedTokenNotification(detected).then(() => {
+    //     markTelegramTokenNotified(address);
+    //   }).catch((err) => {
+    //     console.error('[telegram-client] Failed to send notification:', err.message);
+    //   });
+    // } else {
+    //   console.log(`[telegram-client] Skipping notification for ${quote.symbol || address.slice(0, 8)}: already notified within 24h`);
+    // }
   } catch (err) {
     // Telemetry failed: skip this token (no market cap, no name, no useful data)
     console.log(`[telegram-client] Skipped ${address.slice(0, 8)}: telemetry failed (${err.message})`);
