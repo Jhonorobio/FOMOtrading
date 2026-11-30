@@ -165,6 +165,8 @@ const SCHEMA = `
     callout_twitter_10k INTEGER DEFAULT 0,
     fomo_traders INTEGER DEFAULT 0,
     tracked INTEGER DEFAULT 0,
+    filtered INTEGER DEFAULT 0,
+    filtered_at INTEGER,
     kol_traders INTEGER DEFAULT 0,
     community_callouts INTEGER DEFAULT 0,
     pump_traders INTEGER DEFAULT 0,
@@ -268,6 +270,12 @@ function migrate() {
     if (!colNames('telegram_detected_tokens').includes('tracked')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN tracked INTEGER DEFAULT 0');
     }
+    if (!colNames('telegram_detected_tokens').includes('filtered')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN filtered INTEGER DEFAULT 0');
+    }
+    if (!colNames('telegram_detected_tokens').includes('filtered_at')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN filtered_at INTEGER');
+    }
     if (!colNames('telegram_detected_tokens').includes('fomo_holders')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN fomo_holders INTEGER');
     }
@@ -281,6 +289,12 @@ function migrate() {
     }
     if (!colNames('telegram_detected_tokens').includes('tracked')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN tracked INTEGER DEFAULT 0');
+    }
+    if (!colNames('telegram_detected_tokens').includes('filtered')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN filtered INTEGER DEFAULT 0');
+    }
+    if (!colNames('telegram_detected_tokens').includes('filtered_at')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN filtered_at INTEGER');
     }
     if (!colNames('telegram_detected_tokens').includes('age_minutes')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN age_minutes INTEGER');
@@ -749,6 +763,64 @@ export function updateDetectedTokenHighestMc(address, highestMc) {
   const stmt = d.prepare('UPDATE telegram_detected_tokens SET highest_market_cap_usd = CASE WHEN highest_market_cap_usd IS NULL OR ? > highest_market_cap_usd THEN ? ELSE highest_market_cap_usd END WHERE address = ?');
   stmt.run([highestMc, highestMc, address]);
   stmt.free();
+}
+
+export function markTokenFiltered(address) {
+  const d = requireDb();
+  dirty = true;
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET filtered = 1, filtered_at = ? WHERE address = ?');
+  stmt.run([Date.now(), address]);
+  stmt.free();
+}
+
+export function getTrackedTokens(filtered = null) {
+  let sql = 'SELECT * FROM telegram_detected_tokens WHERE tracked = 1';
+  if (filtered === true) sql += ' AND filtered = 1';
+  if (filtered === false) sql += ' AND filtered = 0';
+  sql += ' ORDER BY detected_at DESC';
+  const rows = all(sql);
+  return rows.map((r) => ({
+    id: r.id,
+    messageId: r.message_id,
+    chatId: r.chat_id,
+    chatTitle: r.chat_title,
+    address: r.address,
+    symbol: r.symbol,
+    name: r.name,
+    marketCapUsd: r.market_cap_usd,
+    priceUsd: r.price_usd,
+    volume24hUsd: r.volume_24h_usd,
+    logo: r.logo,
+    axiomCallouts: r.axiom_callouts || 0,
+    axiomCallers: r.axiom_callers ? JSON.parse(r.axiom_callers) : null,
+    fomoTraders: r.fomo_traders || 0,
+    kolTraders: r.kol_traders || 0,
+    communityCallouts: r.community_callouts || 0,
+    pumpTraders: r.pump_traders || 0,
+    axiomTraders: r.axiom_traders || 0,
+    fomoHolders: r.fomo_holders,
+    calloutFomo: r.callout_fomo || 0,
+    calloutAxiom: r.callout_axiom || 0,
+    calloutTwitter: r.callout_twitter || 0,
+    calloutTwitter10k: r.callout_twitter_10k || 0,
+    tracked: !!r.tracked,
+    filtered: !!r.filtered,
+    filteredAt: r.filtered_at,
+    ageMinutes: r.age_minutes,
+    createdAt: r.created_at,
+    entryMarketCapUsd: r.entry_market_cap_usd,
+    highestMarketCapUsd: r.highest_market_cap_usd,
+    detectedAt: r.detected_at,
+  }));
+}
+
+export function deleteTrackedTokensBelowMc(minMc) {
+  const d = requireDb();
+  dirty = true;
+  const stmt = d.prepare('DELETE FROM telegram_detected_tokens WHERE tracked = 1 AND market_cap_usd IS NOT NULL AND market_cap_usd < ?');
+  const info = stmt.run([minMc]);
+  stmt.free();
+  return info.changes;
 }
 
 export function deleteDetectedToken(id) {

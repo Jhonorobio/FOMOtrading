@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, getGraduatedTokens, saveGraduatedTokens, removeStaleGraduatedTokens, getNotifiedGraduatedAddresses, markGraduatedTokensNotified, clearOldNotifiedGraduatedTokens, deleteNotifiedGraduatedTokens, flushDb, getTelegramMessages, getTelegramChats, getTelegramMessageCount, getDetectedTokens, getDetectedTokenCount, clearDetectedTokens, deleteDetectedTokensBelowMc, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, isTrackerTokenNotified, markTrackerTokenNotified } from './db.js';
+import { initDb, get, getGraduatedTokens, saveGraduatedTokens, removeStaleGraduatedTokens, getNotifiedGraduatedAddresses, markGraduatedTokensNotified, clearOldNotifiedGraduatedTokens, deleteNotifiedGraduatedTokens, flushDb, getTelegramMessages, getTelegramChats, getTelegramMessageCount, getDetectedTokens, getDetectedTokenCount, clearDetectedTokens, deleteDetectedTokensBelowMc, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -420,7 +420,7 @@ app.get('/api/tracker/all', async (req, res, next) => {
   try {
     const limit = Number(req.query.limit) || 50;
     const offset = Number(req.query.offset) || 0;
-    const detected = getDetectedTokens({ limit: 200, offset: 0 }).filter((t) => t.tracked);
+    const detected = getTrackedTokens(false); // non-filtered tracked tokens
 
     // Fetch live quotes for all tracked tokens
     const addresses = [...new Set(detected.map((t) => t.address).filter(Boolean))];
@@ -513,7 +513,7 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
   try {
     const limit = Number(req.query.limit) || 50;
     const offset = Number(req.query.offset) || 0;
-    const detected = getDetectedTokens({ limit: 200, offset: 0 }).filter((t) => t.tracked);
+    const detected = getTrackedTokens(true); // already filtered tracked tokens
 
     const addresses = [...new Set(detected.map((t) => t.address).filter(Boolean))];
     let quoteMap = {};
@@ -522,31 +522,6 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
         quoteMap = await fetchQuotesBatch(addresses);
       } catch (err) {
         console.error('[api/tracker/filtered] quote fetch failed:', err.message);
-      }
-    }
-
-    // Re-check callouts for tokens that don't meet criteria
-    const needsRecheck = detected.filter((t) => (t.calloutFomo || 0) < 8 && (t.calloutAxiom || 0) < 5);
-    if (needsRecheck.length > 0) {
-      const recheckResults = await Promise.allSettled(
-        needsRecheck.map(async (t) => {
-          const counts = await fetchCallouts(t.address);
-          if (counts) {
-            updateDetectedTokenCallouts(t.address, counts);
-            t.calloutFomo = counts.fomo || 0;
-            t.calloutAxiom = counts.axiom || 0;
-            t.calloutTwitter = counts.twitter || 0;
-            t.calloutTwitter10k = counts.twitter10k || 0;
-          }
-          return t;
-        })
-      );
-      for (const result of recheckResults) {
-        if (result.status === 'fulfilled') {
-          const updated = result.value;
-          const idx = detected.findIndex((t) => t.address === updated.address);
-          if (idx !== -1) detected[idx] = updated;
-        }
       }
     }
 
@@ -1078,6 +1053,195 @@ async function main() {
   // Photon Graduados (memescope col3): poller con sus propios filtros y su propio
   // proxy — feed nuevo para la pestaña Photon de app y extensión + Telegram.
   startPhotonGradsPoller();
+
+  // Tracker background job: check tracked tokens for filter criteria every 10s
+  // When a token passes filters (age <= 120min, MC >= $5k, FOMO >= 8 or Axiom >= 5),
+  // mark it as filtered and send a Telegram notification.
+  async function trackerBackgroundJob() {
+    try {
+      const tracked = getTrackedTokens(false); // non-filtered tracked tokens
+      if (tracked.length === 0) return;
+
+      const addresses = [...new Set(tracked.map((t) => t.address).filter(Boolean))];
+      let quoteMap = {};
+      try {
+        quoteMap = await fetchQuotesBatch(addresses);
+      } catch (err) {
+        console.error('[tracker-bg] quote fetch failed:', err.message);
+        return;
+      }
+
+      for (const t of tracked) {
+        const q = quoteMap[t.address];
+        const liveMc = q?.marketCapUsd ?? t.marketCapUsd ?? null;
+        const createdAt = q?.createdAt || t.createdAt || null;
+        let ageMinutes = t.ageMinutes ?? null;
+        if (createdAt) {
+          const createdMs = new Date(createdAt).getTime();
+          if (Number.isFinite(createdMs) && createdMs > 0) {
+            ageMinutes = Math.round((Date.now() - createdMs) / 60000);
+          }
+        }
+
+        // Delete if MC < $5,000 or age > 180 min (3 hours)
+        if (liveMc != null && liveMc < 5000) {
+          deleteDetectedTokenByAddress(t.address);
+          console.log(`[tracker-bg] Deleted ${t.symbol || t.address.slice(0, 8)}: MC $${liveMc} < $5,000`);
+          continue;
+        }
+        if (ageMinutes != null && ageMinutes > 180) {
+          deleteDetectedTokenByAddress(t.address);
+          console.log(`[tracker-bg] Deleted ${t.symbol || t.address.slice(0, 8)}: age ${ageMinutes}min > 180min`);
+          continue;
+        }
+
+        // Check if token passes filters (age <= 120min, FOMO >= 8 or Axiom >= 5)
+        if (ageMinutes != null && ageMinutes <= 120) {
+          // Re-fetch callouts if needed
+          let calloutFomo = t.calloutFomo || 0;
+          let calloutAxiom = t.calloutAxiom || 0;
+          if (calloutFomo < 8 && calloutAxiom < 5) {
+            try {
+              const counts = await fetchCallouts(t.address);
+              if (counts) {
+                updateDetectedTokenCallouts(t.address, counts);
+                calloutFomo = counts.fomo || 0;
+                calloutAxiom = counts.axiom || 0;
+              }
+            } catch (err) {
+              console.error('[tracker-bg] callout fetch failed:', err.message);
+            }
+          }
+
+          if (calloutFomo >= 8 || calloutAxiom >= 5) {
+            // Mark as filtered
+            markTokenFiltered(t.address);
+            console.log(`[tracker-bg] Token filtered: ${t.symbol || t.address.slice(0, 8)} (FOMO: ${calloutFomo}, Axiom: ${calloutAxiom})`);
+
+            // Send Telegram notification (dedup 24h)
+            if (!isTrackerTokenNotified(t.address)) {
+              const msg = `🔔 <b>Token filtrado en Tracker</b>\n` +
+                `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+                (t.name ? `Name: ${t.name}\n` : '') +
+                `Address: <code>${t.address}</code>\n` +
+                `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes}m\n` +
+                `FOMO: ${calloutFomo} | Axiom: ${calloutAxiom} | KOL: ${t.kolTraders || 0} | Pump: ${t.pumpTraders || 0}\n` +
+                (t.fomoHolders != null ? `Holders: ${t.fomoHolders}\n` : '') +
+                `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+                `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
+                `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
+              sendTelegramMessage(msg).then((ok) => {
+                if (ok) markTrackerTokenNotified(t.address);
+              }).catch(() => {});
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[tracker-bg] error:', err.message);
+    }
+  }
+
+  // Run immediately and then every 10 seconds
+  setTimeout(() => {
+    trackerBackgroundJob();
+    setInterval(trackerBackgroundJob, 10000);
+  }, 5000); // wait 5s for server to fully start
+
+  // Tracker background job: check tracked tokens for filter criteria every 10s
+  // When a token passes filters (age <= 120min, MC >= $5k, FOMO >= 8 or Axiom >= 5),
+  // mark it as filtered and send a Telegram notification.
+  const TRACKED_CHANNELS = ['2270552242', '2589360530'];
+  async function trackerBackgroundJob() {
+    try {
+      const tracked = getTrackedTokens(false); // non-filtered tracked tokens
+      if (tracked.length === 0) return;
+
+      const addresses = [...new Set(tracked.map((t) => t.address).filter(Boolean))];
+      let quoteMap = {};
+      try {
+        quoteMap = await fetchQuotesBatch(addresses);
+      } catch (err) {
+        console.error('[tracker-bg] quote fetch failed:', err.message);
+        return;
+      }
+
+      for (const t of tracked) {
+        const q = quoteMap[t.address];
+        const liveMc = q?.marketCapUsd ?? t.marketCapUsd ?? null;
+        const createdAt = q?.createdAt || t.createdAt || null;
+        let ageMinutes = t.ageMinutes ?? null;
+        if (createdAt) {
+          const createdMs = new Date(createdAt).getTime();
+          if (Number.isFinite(createdMs) && createdMs > 0) {
+            ageMinutes = Math.round((Date.now() - createdMs) / 60000);
+          }
+        }
+
+        // Delete if MC < $5,000 or age > 180 min (3 hours)
+        if (liveMc != null && liveMc < 5000) {
+          deleteDetectedTokenByAddress(t.address);
+          console.log(`[tracker-bg] Deleted ${t.symbol || t.address.slice(0, 8)}: MC $${liveMc} < $5,000`);
+          continue;
+        }
+        if (ageMinutes != null && ageMinutes > 180) {
+          deleteDetectedTokenByAddress(t.address);
+          console.log(`[tracker-bg] Deleted ${t.symbol || t.address.slice(0, 8)}: age ${ageMinutes}min > 180min`);
+          continue;
+        }
+
+        // Check if token passes filters (age <= 120min, FOMO >= 8 or Axiom >= 5)
+        if (ageMinutes != null && ageMinutes <= 120) {
+          // Re-fetch callouts if needed
+          let calloutFomo = t.calloutFomo || 0;
+          let calloutAxiom = t.calloutAxiom || 0;
+          if (calloutFomo < 8 && calloutAxiom < 5) {
+            try {
+              const counts = await fetchCallouts(t.address);
+              if (counts) {
+                updateDetectedTokenCallouts(t.address, counts);
+                calloutFomo = counts.fomo || 0;
+                calloutAxiom = counts.axiom || 0;
+              }
+            } catch (err) {
+              console.error('[tracker-bg] callout fetch failed:', err.message);
+            }
+          }
+
+          if (calloutFomo >= 8 || calloutAxiom >= 5) {
+            // Mark as filtered
+            markTokenFiltered(t.address);
+            console.log(`[tracker-bg] Token filtered: ${t.symbol || t.address.slice(0, 8)} (FOMO: ${calloutFomo}, Axiom: ${calloutAxiom})`);
+
+            // Send Telegram notification (dedup 24h)
+            if (!isTrackerTokenNotified(t.address)) {
+              const msg = `🔔 <b>Token filtrado en Tracker</b>\n` +
+                `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+                (t.name ? `Name: ${t.name}\n` : '') +
+                `Address: <code>${t.address}</code>\n` +
+                `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes}m\n` +
+                `FOMO: ${calloutFomo} | Axiom: ${calloutAxiom} | KOL: ${t.kolTraders || 0} | Pump: ${t.pumpTraders || 0}\n` +
+                (t.fomoHolders != null ? `Holders: ${t.fomoHolders}\n` : '') +
+                `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+                `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
+                `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
+              sendTelegramMessage(msg).then((ok) => {
+                if (ok) markTrackerTokenNotified(t.address);
+              }).catch(() => {});
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[tracker-bg] error:', err.message);
+    }
+  }
+
+  // Run immediately and then every 10 seconds
+  setTimeout(() => {
+    trackerBackgroundJob();
+    setInterval(trackerBackgroundJob, 10000);
+  }, 5000); // wait 5s for server to fully start
 
   // Telegram client: capture messages from subscribed channels (if configured)
   if (process.env.TELEGRAM_API_ID && process.env.TELEGRAM_API_HASH) {
