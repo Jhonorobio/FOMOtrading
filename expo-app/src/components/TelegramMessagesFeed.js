@@ -154,13 +154,13 @@ export default function TelegramMessagesFeed({ onTokenPress }) {
                 {t.fomoHolders != null ? (
                   <Text style={k.cardFomoHolders}>Holders: {t.fomoHolders}</Text>
                 ) : null}
-                {t.calloutFomo > 0 || t.calloutPump > 0 || t.calloutAxiom > 0 || t.calloutTwitter > 0 ? (
+                {t.calloutFomo > 0 || t.calloutAxiom > 0 || t.calloutTwitter > 0 || t.calloutTwitter10k > 0 ? (
                   <Text style={k.cardCallouts}>
                     Calls: {[
                       t.calloutFomo > 0 ? `F:${t.calloutFomo}` : null,
-                      t.calloutPump > 0 ? `P:${t.calloutPump}` : null,
                       t.calloutAxiom > 0 ? `A:${t.calloutAxiom}` : null,
                       t.calloutTwitter > 0 ? `T:${t.calloutTwitter}` : null,
+                      t.calloutTwitter10k > 0 ? `T10k:${t.calloutTwitter10k}` : null,
                     ].filter(Boolean).join(' ')}
                   </Text>
                 ) : null}

@@ -554,7 +554,7 @@ async function fetchTokenInfo(address, messageRecord) {
     };
 
     saveDetectedToken(detected);
-    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | FOMO:${fomoTraders} KOL:${kolTraders} Pump:${pumpTraders} AxiomT:${axiomTraders} Holders:${fomoHolders} Callouts(f:${calloutFomo} p:${calloutPump} a:${calloutAxiom} t:${calloutTwitter})`);
+    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | FOMO:${fomoTraders} KOL:${kolTraders} Pump:${pumpTraders} AxiomT:${axiomTraders} Holders:${fomoHolders} Callouts(f:${calloutFomo} a:${calloutAxiom} t:${calloutTwitter})`);
 
     // Send Telegram notification for detected token (only once per 24h)
     if (!isTelegramTokenNotified(address)) {
@@ -589,7 +589,6 @@ async function sendDetectedTokenNotification(t) {
   const axiomT = t.axiomTraders || 0;
   const fomoHolders = t.fomoHolders;
   const calloutFomo = t.calloutFomo || 0;
-  const calloutPump = t.calloutPump || 0;
   const calloutAxiom = t.calloutAxiom || 0;
   const calloutTwitter = t.calloutTwitter || 0;
 
@@ -601,7 +600,6 @@ async function sendDetectedTokenNotification(t) {
   if (fomoHolders != null) filters.push(`Holders: ${fomoHolders}`);
   const callouts = [];
   if (calloutFomo > 0) callouts.push(`FOMO:${calloutFomo}`);
-  if (calloutPump > 0) callouts.push(`Pump:${calloutPump}`);
   if (calloutAxiom > 0) callouts.push(`Axiom:${calloutAxiom}`);
   if (calloutTwitter > 0) callouts.push(`Twitter:${calloutTwitter}`);
   if (callouts.length > 0) filters.push(`Calls: ${callouts.join(' ')}`);
