@@ -539,7 +539,7 @@ async function fetchTokenInfo(address, messageRecord) {
     };
 
     saveDetectedToken(detected);
-    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | FOMO:${fomoTraders} KOL:${kolTraders} Pump:${pumpTraders} AxiomT:${axiomTraders} Holders:${fomoHolders} Callouts(f:${calloutFomo} a:${calloutAxiom} t:${calloutTwitter})`);
+    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | FOMO:${fomoTraders} KOL:${kolTraders} Pump:${pumpTraders} AxiomT:${axiomTraders} Callouts(f:${calloutFomo} a:${calloutAxiom} t:${calloutTwitter})`);
 
     // DISABLED: notificaciones de pestaña Telegram desactivadas
     // if (!isTelegramTokenNotified(address)) {
@@ -572,7 +572,6 @@ async function sendDetectedTokenNotification(t) {
   const kol = t.kolTraders || 0;
   const pump = t.pumpTraders || 0;
   const axiomT = t.axiomTraders || 0;
-  const fomoHolders = t.fomoHolders;
   const calloutFomo = t.calloutFomo || 0;
   const calloutAxiom = t.calloutAxiom || 0;
   const calloutTwitter = t.calloutTwitter || 0;
@@ -582,7 +581,6 @@ async function sendDetectedTokenNotification(t) {
   if (kol > 0) filters.push(`KOL: ${kol}`);
   if (pump > 0) filters.push(`Pump: ${pump}`);
   if (axiomT > 0) filters.push(`AxiomT: ${axiomT}`);
-  if (fomoHolders != null) filters.push(`Holders: ${fomoHolders}`);
   const callouts = [];
   if (calloutFomo > 0) callouts.push(`FOMO:${calloutFomo}`);
   if (calloutAxiom > 0) callouts.push(`Axiom:${calloutAxiom}`);
