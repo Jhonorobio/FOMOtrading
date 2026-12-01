@@ -397,7 +397,7 @@ app.get('/api/telegram/detected-tokens', async (req, res, next) => {
     // Filter out deleted tokens from response
     const filtered = tokens.filter((t) => {
       const threshold = t.tracked ? 5000 : 10000;
-      return !(t.marketCapUsd != null && t.marketCapUsd < threshold) && !(t.ageMinutes != null && t.ageMinutes > 120) && ((t.calloutFomo || 0) >= 8 || (t.calloutAxiom || 0) >= 5);
+      return !(t.marketCapUsd != null && t.marketCapUsd < threshold) && !(t.ageMinutes != null && t.ageMinutes > 120) && ((t.calloutFomo || 0) >= 8 && (t.calloutAxiom || 0) >= 3 && (t.fomoHolders || 0) >= 30);
     });
 
     res.json({
@@ -551,9 +551,9 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
           ageMinutes = Math.round((Date.now() - createdMs) / 60000);
         }
       }
-      // Filter: age <= 300 min (5h) AND (calloutFomo >= 8 OR calloutAxiom >= 5)
+      // Filter: age <= 300 min (5h) AND (calloutFomo >= 8 AND calloutAxiom >= 3 AND fomoHolders >= 30)
       if (ageMinutes != null && ageMinutes > 300) return null;
-      if ((t.calloutFomo || 0) < 8 && (t.calloutAxiom || 0) < 5) return null;
+      if ((t.calloutFomo || 0) < 8 || (t.calloutAxiom || 0) < 3 || (t.fomoHolders || 0) < 30) return null;
 
       let mcChangePct = null;
       if (entryMc && highestMc && entryMc > 0) {
@@ -1058,7 +1058,7 @@ async function main() {
   startPhotonGradsPoller();
 
   // Tracker background job: check tracked tokens for filter criteria every 10s
-  // When a token passes filters (age <= 120min, MC >= $5k, FOMO >= 8 or Axiom >= 5),
+  // When a token passes filters (age <= 120min, MC >= $5k, FOMO >= 8 AND Axiom >= 3 AND holders >= 30),
   // mark it as filtered and send a Telegram notification.
   const TRACKED_CHANNELS = ['2270552242', '2589360530'];
   async function trackerBackgroundJob() {
@@ -1108,7 +1108,7 @@ async function main() {
           // Re-fetch callouts if needed
           let calloutFomo = t.calloutFomo || 0;
           let calloutAxiom = t.calloutAxiom || 0;
-          if (calloutFomo < 8 && calloutAxiom < 5) {
+          if (calloutFomo < 8 || calloutAxiom < 3) {
             try {
               const counts = await fetchCallouts(t.address);
               if (counts) {
@@ -1133,7 +1133,7 @@ async function main() {
             console.error('[tracker-bg] FOMO holders fetch failed:', err.message);
           }
 
-          if (calloutFomo >= 8 || calloutAxiom >= 5) {
+          if (calloutFomo >= 8 && calloutAxiom >= 3 && (t.fomoHolders || 0) >= 30) {
             // Mark as filtered
             markTokenFiltered(t.address);
             console.log(`[tracker-bg] Token filtered: ${t.symbol || t.address.slice(0, 8)} (FOMO: ${calloutFomo}, Axiom: ${calloutAxiom})`);
