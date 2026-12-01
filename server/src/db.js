@@ -761,6 +761,14 @@ export function updateDetectedTokenFomoHolders(address, count) {
   stmt.free();
 }
 
+export function updateDetectedTokenVolume(address, volume) {
+  const d = requireDb();
+  dirty = true;
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET volume_24h_usd = ? WHERE address = ?');
+  stmt.run([volume, address]);
+  stmt.free();
+}
+
 export function updateDetectedTokenHighestMc(address, highestMc) {
   const d = requireDb();
   dirty = true;

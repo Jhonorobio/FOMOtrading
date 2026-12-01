@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, getGraduatedTokens, saveGraduatedTokens, removeStaleGraduatedTokens, getNotifiedGraduatedAddresses, markGraduatedTokensNotified, clearOldNotifiedGraduatedTokens, deleteNotifiedGraduatedTokens, flushDb, getTelegramMessages, getTelegramChats, getTelegramMessageCount, getDetectedTokens, getDetectedTokenCount, clearDetectedTokens, deleteDetectedTokensBelowMc, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, getGraduatedTokens, saveGraduatedTokens, removeStaleGraduatedTokens, getNotifiedGraduatedAddresses, markGraduatedTokensNotified, clearOldNotifiedGraduatedTokens, deleteNotifiedGraduatedTokens, flushDb, getTelegramMessages, getTelegramChats, getTelegramMessageCount, getDetectedTokens, getDetectedTokenCount, clearDetectedTokens, deleteDetectedTokensBelowMc, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, updateDetectedTokenVolume, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -463,6 +463,7 @@ app.get('/api/tracker/all', async (req, res, next) => {
         highestMc = liveMc;
         updateDetectedTokenHighestMc(t.address, highestMc);
       }
+      if (q?.volume24hUsd != null) updateDetectedTokenVolume(t.address, q.volume24hUsd);
       let mcChangePct = null;
       if (entryMc && highestMc && entryMc > 0) {
         mcChangePct = ((highestMc - entryMc) / entryMc) * 100;
@@ -491,7 +492,7 @@ app.get('/api/tracker/all', async (req, res, next) => {
           `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
           (t.name ? `Name: ${t.name}\n` : '') +
           `Address: <code>${t.address}</code>\n` +
-          `MK: ${formatMarketCap(t.marketCapUsd)} | Age: ${t.ageMinutes != null ? t.ageMinutes + 'm' : '—'}\n` +
+          `MK: ${formatMarketCap(t.marketCapUsd)} | Vol24h: ${formatMarketCap(t.volume24hUsd)} | Age: ${t.ageMinutes != null ? t.ageMinutes + 'm' : '—'}\n` +
           `FOMO: ${t.calloutFomo || 0} | Axiom: ${t.calloutAxiom || 0} | KOL: ${t.kolTraders || 0} | Pump: ${t.pumpTraders || 0}\n` +
           (t.fomoHolders != null ? `Holders: ${t.fomoHolders}\n` : '') +
           `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
@@ -541,6 +542,7 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
         highestMc = liveMc;
         updateDetectedTokenHighestMc(t.address, highestMc);
       }
+      if (q?.volume24hUsd != null) updateDetectedTokenVolume(t.address, q.volume24hUsd);
       const createdAt = q?.createdAt || t.createdAt || null;
       let ageMinutes = t.ageMinutes ?? null;
       if (createdAt) {
@@ -1076,6 +1078,10 @@ async function main() {
       for (const t of tracked) {
         const q = quoteMap[t.address];
         const liveMc = q?.marketCapUsd ?? t.marketCapUsd ?? null;
+        if (q?.volume24hUsd != null) {
+          t.volume24hUsd = q.volume24hUsd;
+          updateDetectedTokenVolume(t.address, q.volume24hUsd);
+        }
         const createdAt = q?.createdAt || t.createdAt || null;
         let ageMinutes = t.ageMinutes ?? null;
         if (createdAt) {
@@ -1138,7 +1144,7 @@ async function main() {
                 `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
                 (t.name ? `Name: ${t.name}\n` : '') +
                 `Address: <code>${t.address}</code>\n` +
-                `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes}m\n` +
+                `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Vol24h: ${formatMarketCap(q?.volume24hUsd ?? t.volume24hUsd)} | Age: ${ageMinutes}m\n` +
                 `FOMO: ${calloutFomo} | Axiom: ${calloutAxiom} | KOL: ${t.kolTraders || 0} | Pump: ${t.pumpTraders || 0}\n` +
                 (t.fomoHolders != null ? `Holders: ${t.fomoHolders}\n` : '') +
                 `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
