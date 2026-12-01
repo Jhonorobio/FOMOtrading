@@ -108,26 +108,9 @@ const SCHEMA = `
     updated_at INTEGER NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS graduated_tokens (
-    address TEXT PRIMARY KEY,
-    chain_id TEXT NOT NULL DEFAULT 'solana',
-    symbol TEXT NOT NULL,
-    name TEXT,
-    market_cap_usd REAL,
-    liquidity_usd REAL,
-    holders INTEGER,
-    security_score INTEGER,
-    created_at INTEGER,
-    source TEXT DEFAULT 'mobula',
-    logo TEXT,
-    pool_address TEXT,
-    updated_at INTEGER NOT NULL
-  );
+  
 
-  CREATE TABLE IF NOT EXISTS notified_graduated_tokens (
-    address TEXT PRIMARY KEY,
-    notified_at INTEGER NOT NULL
-  );
+  
 
   CREATE TABLE IF NOT EXISTS telegram_messages (
     id TEXT PRIMARY KEY,
@@ -386,119 +369,6 @@ export function exec(sql) {
   const d = requireDb();
   d.exec(sql);
   dirty = true;
-}
-
-/* ---------------- graduated tokens (server-cached discovery list) ---------------- */
-
-export function getGraduatedTokens() {
-  const rows = all('SELECT * FROM graduated_tokens ORDER BY created_at DESC');
-  return rows.map((r) => ({
-    address: r.address,
-    chainId: r.chain_id,
-    symbol: r.symbol,
-    name: r.name,
-    marketCap: r.market_cap_usd,
-    liquidity: r.liquidity_usd,
-    holders: r.holders,
-    securityScore: r.security_score,
-    createdAt: r.created_at != null ? new Date(r.created_at).toISOString() : null,
-    source: r.source,
-    logo: r.logo,
-    poolAddress: r.pool_address,
-  }));
-}
-
-export function saveGraduatedTokens(tokens) {
-  const d = requireDb();
-  dirty = true;
-  const now = Date.now();
-  const stmt = d.prepare(
-    'INSERT OR REPLACE INTO graduated_tokens (address, chain_id, symbol, name, market_cap_usd, liquidity_usd, holders, security_score, created_at, source, logo, pool_address, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  );
-  for (const t of tokens || []) {
-    stmt.run([
-      t.address,
-      t.chainId || 'solana',
-      t.symbol,
-      t.name || null,
-      t.marketCap ?? null,
-      t.liquidity ?? null,
-      t.holders ?? null,
-      t.securityScore ?? null,
-      t.createdAt ? new Date(t.createdAt).getTime() : null,
-      t.source || 'mobula',
-      t.logo || null,
-      t.poolAddress || null,
-      now,
-    ]);
-  }
-  stmt.free();
-  return tokens ? tokens.length : 0;
-}
-
-export function removeStaleGraduatedTokens(validAddresses) {
-  const d = requireDb();
-  dirty = true;
-  const addrList = validAddresses || [];
-  if (addrList.length === 0) {
-    // Si no hay direcciones válidas, borrar todo
-    d.exec('DELETE FROM graduated_tokens');
-    return 0;
-  }
-  // Construir una lista de placeholders para la cláusula NOT IN
-  const placeholders = addrList.map(() => '?').join(',');
-  const stmt = d.prepare(
-    `DELETE FROM graduated_tokens WHERE address NOT IN (${placeholders})`
-  );
-  const info = stmt.run(addrList);
-  stmt.free();
-  return info.changes;
-}
-
-/* ---------------- notificaciones de Graduados (una sola vez por token) ---------------- */
-
-/** Devuelve el subconjunto de addresses que ya fue notificado por Telegram alguna vez. */
-export function getNotifiedGraduatedAddresses(addresses) {
-  const addrList = addresses || [];
-  if (!addrList.length) return new Set();
-  const placeholders = addrList.map(() => '?').join(',');
-  const rows = all(
-    `SELECT address FROM notified_graduated_tokens WHERE address IN (${placeholders})`,
-    addrList
-  );
-  return new Set(rows.map((r) => r.address));
-}
-
-/** Marca addresses como notificadas (idempotente, persistente entre reinicios). */
-export function markGraduatedTokensNotified(addresses) {
-  const d = requireDb();
-  const now = Date.now();
-  const stmt = d.prepare('INSERT OR IGNORE INTO notified_graduated_tokens (address, notified_at) VALUES (?, ?)');
-  for (const a of addresses || []) stmt.run([a, now]);
-  stmt.free();
-  dirty = true;
-  return (addresses || []).length;
-}
-
-/** Borra del registro de notificados las filas más viejas que maxAgeMs (TTL del .env). */
-export function clearOldNotifiedGraduatedTokens(maxAgeMs) {
-  const d = requireDb();
-  const cutoff = Date.now() - Math.max(0, Number(maxAgeMs) || 0);
-  const stmt = d.prepare('DELETE FROM notified_graduated_tokens WHERE notified_at < ?');
-  const info = stmt.run([cutoff]);
-  stmt.free();
-  dirty = true;
-  return info.changes;
-}
-
-/** Desmarca addresses del registro de notificados (rollback si el envío a Telegram falló). */
-export function deleteNotifiedGraduatedTokens(addresses) {
-  const d = requireDb();
-  const stmt = d.prepare('DELETE FROM notified_graduated_tokens WHERE address = ?');
-  for (const a of addresses || []) stmt.run([a]);
-  stmt.free();
-  dirty = true;
-  return (addresses || []).length;
 }
 
 /* ---------------- telegram messages (captured from channels) ---------------- */

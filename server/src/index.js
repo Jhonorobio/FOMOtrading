@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, getGraduatedTokens, saveGraduatedTokens, removeStaleGraduatedTokens, getNotifiedGraduatedAddresses, markGraduatedTokensNotified, clearOldNotifiedGraduatedTokens, deleteNotifiedGraduatedTokens, flushDb, getTelegramMessages, getTelegramChats, getTelegramMessageCount, getDetectedTokens, getDetectedTokenCount, clearDetectedTokens, deleteDetectedTokensBelowMc, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, updateDetectedTokenVolume, updateDetectedTokenFomoHolders, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, flushDb, getTelegramMessages, getTelegramChats, getTelegramMessageCount, getDetectedTokens, getDetectedTokenCount, clearDetectedTokens, deleteDetectedTokensBelowMc, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, updateDetectedTokenVolume, updateDetectedTokenFomoHolders, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -16,11 +16,10 @@ import {
 } from './trading.js';
 import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, invalidateAccessToken } from './market-data.js';
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
-import { fetchMobulaTokens, normalizeMobulaToken, getLogoUrl, getLogoDataUrl } from './mobula-http.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { getTopHoldersBatch } from './mobula-http.js';
 import { startTelegramClient, stopTelegramClient, getTelegramClientStatus, fetchCallouts } from './services/telegram-client.js';
-import { sendTelegramMessage, graduateMessage, formatMarketCap } from './telegram.js';
+import { sendTelegramMessage, formatMarketCap } from './telegram.js';
 import {
   startPhotonGradsPoller, closePhotonGrads,
   getPhotonGradsPayload, getPhotonGradsConfig, setPhotonGradsConfig,
@@ -113,120 +112,6 @@ function getPosition(userId, chainId, address) {
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'paper-terminal-server', time: new Date().toISOString() });
-});
-
-app.get('/api/tokens', async (_req, res, next) => {
-  try {
-    // Servir la lista ya filtrada y guardada en el servidor.
-    let tokens = getGraduatedTokens();
-    let count = tokens.length;
-
-    if (count === 0) {
-      // Si aún no hay nada guardado, consultar Mobula, filtrar y guardar
-      // para que las próximas consultas sirvan desde la DB.
-      console.log('[api/tokens] no graduated tokens in DB, fetching from Mobula');
-      const mobulaTokens = await fetchMobulaTokens();
-      const normalized = mobulaTokens.map((t) => normalizeMobulaToken(t));
-      const enriched = normalized.map((t) => ({ ...t, logo: getLogoUrl(t.address) || t.logo }));
-      enriched.sort((a, b) => {
-        const da = new Date(a.createdAt || 0).getTime();
-        const db = new Date(b.createdAt || 0).getTime();
-        return db - da;
-      });
-      // Eliminar tokens que ya no están en el feed de Mobula
-      removeStaleGraduatedTokens(enriched.map((t) => t.address));
-
-      saveGraduatedTokens(enriched);
-      tokens = enriched;
-      count = tokens.length;
-      console.log('[api/tokens] saved', count, 'tokens to DB');
-    }
-
-    res.json({ tokens, count, source: count > 0 ? 'db' : 'mobula' });
-  } catch (err) {
-    console.error('[api/tokens] error:', err.code, err.message);
-    next(err);
-  }
-});
-
-app.post('/api/tokens/refresh', async (_req, res, next) => {
-  try {
-    console.log('[api/tokens/refresh] fetching tokens from Mobula');
-    const mobulaTokens = await fetchMobulaTokens();
-    const normalized = mobulaTokens.map((t) => normalizeMobulaToken(t));
-    normalized.sort((a, b) => {
-      const da = new Date(a.createdAt || 0).getTime();
-      const db = new Date(b.createdAt || 0).getTime();
-      return db - da;
-    });
-    saveGraduatedTokens(normalized);
-    res.json({ ok: true, count: normalized.length, tokens: normalized });
-  } catch (err) {
-    console.error('[api/tokens/refresh] error:', err.code, err.message);
-    next(err);
-  }
-});
-
-app.get('/api/config', (_req, res) => {
-  const auth = telemetryAuthStatus();
-  res.json({
-    feeRate: FEE_RATE,
-    slippageRate: SLIPPAGE_RATE,
-    minTradeUsd: MIN_TRADE_USD,
-    maxTradeUsd: MAX_TRADE_USD,
-    startingBalancePresets: STARTING_BALANCE_PRESETS,
-    minStartingBalance: MIN_STARTING_BALANCE,
-    maxStartingBalance: MAX_STARTING_BALANCE,
-    minimumAge: MINIMUM_AGE,
-    marketDataProvider: auth.hasRefreshToken ? 'telemetry' : 'none',
-    proxy: proxyStatus(),
-    telemetryAuth: {
-      hasRefreshToken: auth.hasRefreshToken,
-      hasCachedToken: auth.hasCachedToken,
-      tokenExpiresInSeconds: auth.tokenExpiresInSeconds,
-    },
-  });
-});
-
-app.get('/api/quote', async (req, res, next) => {
-  try {
-    const { chain, address } = req.query;
-    if (!chain || !address) return res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'chain and address are required.' } });
-    const quote = await fetchQuote(chain, address);
-    res.json({ quote });
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.get('/api/token-logo', async (req, res, next) => {
-  try {
-    const { chain, address } = req.query;
-    if (!chain || !address) return res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'chain and address are required.' } });
-    // Primero buscar en graduated_tokens (logo URL de Mobula)
-    const row = get('SELECT logo FROM graduated_tokens WHERE address = ?', [address]);
-    if (row?.logo) return res.json({ dataUrl: row.logo });
-    // Buscar en telegram_detected_tokens (logo URL de telemetry)
-    const tgRow = get('SELECT logo FROM telegram_detected_tokens WHERE address = ? ORDER BY detected_at DESC LIMIT 1', [address]);
-    if (tgRow?.logo && tgRow.logo.startsWith('data:')) return res.json({ dataUrl: tgRow.logo });
-    if (tgRow?.logo) {
-      // Es una URL regular, intentar convertir a data URL
-      try {
-        const r = await fetch(tgRow.logo);
-        if (r.ok) {
-          const buffer = Buffer.from(await r.arrayBuffer());
-          const contentType = r.headers.get('content-type') || 'image/png';
-          const dataUrl = `data:${contentType};base64,${buffer.toString('base64')}`;
-          return res.json({ dataUrl });
-        }
-      } catch {}
-    }
-    // Si no está en ninguna DB, intentar obtenerlo de Mobula y convertir a data: URL
-    const dataUrl = await getLogoDataUrl(address);
-    res.json({ dataUrl: dataUrl || null });
-  } catch (err) {
-    next(err);
-  }
 });
 
 /* ---------------- outbound proxy (Mobula/FOMO calls) ---------------- */
@@ -853,30 +738,6 @@ app.post('/api/auth/logout', requireSession, async (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/telegram/test', requireSession, async (_req, res, next) => {
-  try {
-    const tokens = getGraduatedTokens();
-    if (tokens.length === 0) {
-      await sendTelegramMessage('🔔 Mensaje de prueba desde Paper Terminal (servidor local). No hay tokens en la lista de graduados.');
-    } else {
-      const t = tokens[0];
-      const msg = `🔔 <b>Mensaje de prueba — Primer token en Graduados</b>\n` +
-        `Symbol: ${t.symbol}\n` +
-        `Name: ${t.name}\n` +
-        `Address: <code>${t.address}</code>\n` +
-        `Security Score: ${t.securityScore ?? '—'} | Holders: ${t.holders ?? '—'} | MK: ${formatMarketCap(t.marketCap)}\n` +
-        `<a href="https://fomo.family/tokens/${t.chainId}/${t.address}">FOMO</a> | ` +
-        `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
-        `<a href="https://photon-sol.tinyastro.io/en/lp/${t.address}">PHOTON</a> | ` +
-        `<a href="paper-terminal://trade/${t.chainId}:${t.address}">App</a>`;
-      await sendTelegramMessage(msg);
-    }
-    res.json({ ok: true, message: 'Mensaje enviado a Telegram' });
-  } catch (err) {
-    next(err);
-  }
-});
-
 app.post('/api/auth/logout', requireSession, async (req, res) => {
   const token = extractToken(req);
   if (token) deleteSession(token);
@@ -949,131 +810,7 @@ app.use((err, _req, res, _next) => {
 async function main() {
   await initDb();
 
-  // Sembrar el registro de notificados con lo que ya está en la lista: así los tokens
-  // conocidos no vuelven a notificarse cuando el feed los esquiva y los re-agrega.
-  markGraduatedTokensNotified(getGraduatedTokens().map((t) => t.address));
   flushDb();
-
-  // Refrescar la lista de graduated tokens al arrancar y cada 2 segundos
-  // para que extensión y app solo consulten la lista ya guardada en el servidor.
-  let knownAddresses = new Set();
-  let firstRefreshDone = false; // evita notificar todos los tokens en el arranque inicial
-
-  // Guard de reentrancia: un ciclo tarda más de 2s (pulse + holders + 1 llamada a
-  // Telegram por token); sin este guard dos corridas solapadas clasificaban el mismo
-  // token como "nuevo" antes de que la primera lo marcara → mensajes duplicados.
-  let refreshing = false;
-
-  // Cola de reintentos para tokens cuyo envío a Telegram falló (máx. 3 intentos).
-  const MAX_NOTIFY_ATTEMPTS = 3;
-  const notifyRetries = new Map(); // address -> { token, attempts }
-
-  /** Intenta enviar (o reenviar) la notificación de un token. Marca la address
-   * ANTES de enviar para que ningún ciclo solapado la duplique; si falla, registra
-   * un reintento (y al agotar los intentos, desmarca para dejar rastro limpio).
-   * `prevAttempts` es el contador acumulado cuando la llamada viene de la cola. */
-  const notifyGraduatedToken = async function (t, prevAttempts = 0) {
-    try {
-      markGraduatedTokensNotified([t.address]);
-      flushDb();
-      const ok = await sendTelegramMessage(graduateMessage(t));
-      if (ok) {
-        console.log('[server] telegram: notified', t.symbol);
-        return true;
-      }
-      const attempts = prevAttempts + 1;
-      if (attempts >= MAX_NOTIFY_ATTEMPTS) {
-        // Agotó reintentos: se desmarca la address (queda registro en el log) y se
-        // abandona — evita un loop infinito si Telegram queda caído por horas.
-        notifyRetries.delete(t.address);
-        deleteNotifiedGraduatedTokens([t.address]);
-        flushDb();
-        console.error('[server] telegram: gave up notifying', t.symbol, 'after', attempts, 'attempts');
-      } else {
-        notifyRetries.set(t.address, { token: t, attempts });
-        console.warn('[server] telegram: send failed for', t.symbol, '- will retry (attempt', attempts, '/', MAX_NOTIFY_ATTEMPTS, ')');
-      }
-      return false;
-    } catch (err) {
-      // Un error inesperado dentro de la notificación no debe romper el ciclo:
-      // igual quedó marcada la address, así que no habrá duplicados al reintentar.
-      console.error('[server] telegram: notify error for', t?.symbol, err?.message ?? err);
-      return false;
-    }
-  };
-
-  /** Reintenta el envío de tokens pendientes de la cola (al inicio de cada ciclo). */
-  // DISABLED: notificaciones de graduados desactivadas
-  async function flushNotifyRetries() {
-    // No-op: notificaciones desactivadas
-    notifyRetries.clear();
-  }
-
-  async function refreshGraduatedTokens() {
-    if (refreshing) return;
-    refreshing = true;
-    try {
-      await flushNotifyRetries();
-
-      const mobulaTokens = await fetchMobulaTokens();
-      const normalized = mobulaTokens.map((t) => normalizeMobulaToken(t));
-      normalized.sort((a, b) => {
-        const da = new Date(a.createdAt || 0).getTime();
-        const db = new Date(b.createdAt || 0).getTime();
-        return db - da;
-      });
-
-      // Detectar tokens nuevos: comparar contra DB y memoria (knownAddresses)
-      const existing = getGraduatedTokens();
-      const existingAddresses = new Set(existing.map((t) => t.address));
-      const knownSet = new Set([...existingAddresses, ...knownAddresses]);
-      const newTokens = normalized.filter((t) => !knownSet.has(t.address));
-
-      // Limpieza del registro de notificados aplicando el TTL del .env
-      const cleanedCount = clearOldNotifiedGraduatedTokens(TELEGRAM_NOTIFY_TTL_HOURS * 3600000);
-      if (cleanedCount > 0) console.log('[server] telegram: expired', cleanedCount, 'notified token(s)');
-
-      // Enriquecer con el logo URL de Mobula (cacheado durante fetchMobulaTokens)
-      const enriched = normalized.map((t) => ({ ...t, logo: getLogoUrl(t.address) || t.logo }));
-
-      // Notificar por Telegram cada token nuevo (solo si ya hay al menos un refresco previo,
-      // para no disparar notificación de todos los tokens en el arranque inicial).
-      // Cada address se notifica UNA SOLA VEZ, registrada en notified_graduated_tokens:
-      // si el token sale y vuelve a entrar al feed, no se vuelve a notificar.
-      // DISABLED: notificaciones de graduados desactivadas
-      /*
-      if (firstRefreshDone && newTokens.length > 0) {
-        const alreadyNotified = getNotifiedGraduatedAddresses(newTokens.map((t) => t.address));
-        const pending = newTokens.filter((t) => !alreadyNotified.has(t.address));
-        for (const t of pending) {
-          // notifyGraduatedToken marca la address antes de enviar: ningún ciclo
-          // solapado puede volver a clasificarla como pendiente.
-          await notifyGraduatedToken(t);
-        }
-      }
-      */
-
-      // Guardar tokens en la base de datos (idempotente, INSERT OR REPLACE)
-      saveGraduatedTokens(enriched);
-
-      // Eliminar tokens que ya no están en el feed de Mobula. Llegar aquí con la
-      // lista vacía solo es posible si el fetch y el endpoint de holders triunfaron:
-      // si cualquiera de los dos falla, el throw de arriba sale por el catch sin
-      // tocar la DB (antes, un fallo de holders vaciaba graduated_tokens entera).
-      removeStaleGraduatedTokens(enriched.map((t) => t.address));
-
-      knownAddresses = new Set(enriched.map((t) => t.address));
-      firstRefreshDone = true;
-      console.log('[server] graduated tokens:', enriched.length, '(new:', newTokens.length + ')');
-    } catch (err) {
-      console.error('[server] failed to refresh graduated tokens:', err.message);
-    } finally {
-      refreshing = false;
-    }
-  }
-
-  refreshGraduatedTokens();
-  setInterval(refreshGraduatedTokens, 2000);
 
   // Photon Graduados (memescope col3): poller con sus propios filtros y su propio
   // proxy — feed nuevo para la pestaña Photon de app y extensión + Telegram.

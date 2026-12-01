@@ -96,7 +96,6 @@ export const api = {
     request(`/api/quote?chain=${encodeURIComponent(chain)}&address=${encodeURIComponent(address)}`, { anonymous: true }),
   tokenLogo: (chain, address) =>
     request(`/api/token-logo?chain=${encodeURIComponent(chain)}&address=${encodeURIComponent(address)}`, { anonymous: true }),
-  tokens: () => request('/api/tokens', { anonymous: true }),
   telegramStatus: () => request('/api/telegram/status', { anonymous: true }),
   telegramMessages: (params = {}) => {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));

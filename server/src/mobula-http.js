@@ -24,10 +24,8 @@ let cachedMobulaToken = null;
 let cachedMobulaTokenExp = 0;
 
 /** In-memory logo URL cache: address -> logoUrl from Mobula. */
-const logoUrlCache = new Map();
 
 /** In-memory logo data URL cache: logoUrl -> dataUrl. */
-const logoDataCache = new Map();
 
 /** Lee el refresh token desde .env o telemetry-auth.json. */
 async function getRefreshToken() {
@@ -124,102 +122,6 @@ async function fetchLogoAsDataUrl(logoUrl) {
  * Returns an array of token objects. Logos are NOT downloaded here (kept fast).
  * Logo URLs are cached in logoUrlCache for use by /api/token-logo.
  */
-export async function fetchMobulaTokens() {
-  const token = await getMobulaAuthToken();
-  if (!token) {
-    throw new Error('MOBULA_AUTH_FAILED: could not obtain Mobula access token via Privy refresh.');
-  }
-
-  const body = {
-    assetMode: true,
-    views: [
-      {
-        model: 'filtered-bonded',
-        chainId: ['solana:solana'],
-        sortBy: 'created_at',
-        sortOrder: 'desc',
-        limit: 100,
-        filters: {
-          market_cap_diluted: { gte: 40000 },
-          created_at_offset: { lte: 604800 },
-        },
-        includeThesis: true,
-        name: 'discover-paper-terminal',
-      },
-    ],
-  };
-
-  const headers = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-    'Authorization': `Bearer ${token}`,
-  };
-
-  const res = await proxiedFetch(MOBULA_PULSE_URL, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-  });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`MOBULA_ERROR:${res.status}${text ? ' ' + text.slice(0, 200) : ''}`);
-  }
-
-  const data = await res.json();
-  const rawTokens = extractTokens(data);
-
-  // Filtrar tokens cuyo objeto security solo tiene launchpadFeePercentage (y nada más)
-  const filteredTokens = rawTokens.filter((t) => {
-    const security = t && t.security;
-    if (!security) return true; // sin security, pasa
-
-    const keys = Object.keys(security);
-    // Si security solo tiene launchpadFeePercentage como clave, se excluye
-    if (keys.length === 1 && keys[0] === 'launchpadFeePercentage') {
-      return false;
-    }
-
-    // Filtrar por securityScore >= 50
-    const score = Number(t.securityScore ?? 0);
-    if (score < 50) {
-      return false;
-    }
-
-    // Si tiene otras claves además de launchpadFeePercentage, verificar que al menos una tenga un valor real
-    const otherKeys = keys.filter((k) => k !== 'launchpadFeePercentage');
-    const hasOtherRealValue = otherKeys.some((k) => {
-      const v = security[k];
-      return v !== undefined && v !== null && v !== '' && v !== false;
-    });
-
-    if (!hasOtherRealValue) {
-      return false; // security está "vacío" excepto por launchpadFeePercentage
-    }
-
-    return true;
-  });
-  // Filtrar por totalHolders >= 100 usando el endpoint de FOMO (mismo auth que Mobula)
-  const holdersMap = await getTopHoldersBatch(filteredTokens);
-  const tokensWithHolders = filteredTokens.filter((t) => {
-    const totalHolders = holdersMap[t.address] ?? 0;
-    return totalHolders >= 150;
-  });
-  console.log('[mobula-http] Fetched', tokensWithHolders.length, 'tokens (from', rawTokens.length, 'raw)');
-
-  // Cachear logo URLs por address para uso posterior en /api/token-logo
-  for (const t of filteredTokens) {
-    if (t.logo) {
-      logoUrlCache.set(t.address, t.logo);
-    }
-  }
-
-  const tokens = tokensWithHolders.map((t) => normalizeMobulaToken(t, holdersMap[t.address] ?? null));
-  return tokens;
-}
-
-/** Consulta el endpoint de FOMO para obtener totalHolders de varios tokens a la vez.
- *  Usa el mismo token de Mobula (Privy) para autenticarse. */
 export async function getTopHoldersBatch(tokens) {
   if (!tokens.length) return {};
 
@@ -268,70 +170,3 @@ export async function getTopHoldersBatch(tokens) {
 }
 
 /** Extrae el array de tokens de la respuesta de Mobula. */
-function extractTokens(data) {
-  if (!data) return [];
-
-  if (data.payload) {
-    for (const key of Object.keys(data.payload)) {
-      const view = data.payload[key];
-      if (view && Array.isArray(view.data)) {
-        return view.data;
-      }
-    }
-  }
-
-  for (const key of Object.keys(data)) {
-    const view = data[key];
-    if (view && typeof view === 'object' && Array.isArray(view.data)) {
-      return view.data;
-    }
-  }
-
-  if (Array.isArray(data.data)) {
-    return data.data;
-  }
-
-  if (Array.isArray(data)) {
-    return data;
-  }
-
-  return [];
-}
-
-/** Normaliza un token de Mobula al formato que espera la extensión.
- *  Si se pasa totalHoldersFromFomo, se usa ese valor en 'holders' (datos reales del filtro de FOMO).
- */
-export function normalizeMobulaToken(t, totalHoldersFromFomo = null) {
-  const marketCap = Number(t.marketCap ?? t.market_cap ?? t.latest_market_cap ?? 0);
-  const securityScore = Number(t.securityScore ?? 0);
-  const createdAt = t.createdAt ?? t.created_at ?? null;
-
-  return {
-    address: t.address,
-    chainId: t.chainId ? String(t.chainId).split(':')[0] : 'solana',
-    symbol: t.symbol || t.address.slice(0, 6).toUpperCase(),
-    name: t.name || t.symbol || t.address.slice(0, 6).toUpperCase(),
-    price: null,
-    marketCap: marketCap > 0 ? marketCap : null,
-    liquidity: Number(t.liquidity ?? t.liquidityUsd ?? 0) || null,
-    holders: totalHoldersFromFomo ?? (Number(t.holdersCount ?? t.holders ?? 0) || null),
-    securityScore: securityScore > 0 ? securityScore : null,
-    security: t.security ?? null,
-    createdAt,
-    source: 'mobula',
-    logo: null, // Logo se obtiene vía /api/token-logo
-    poolAddress: t.poolAddress ?? null,
-  };
-}
-
-/** Devuelve el logo URL de Mobula para una dirección (para /api/token-logo). */
-export function getLogoUrl(address) {
-  return logoUrlCache.get(address) || null;
-}
-
-/** Descarga y devuelve un logo como data: URL (para /api/token-logo). */
-export async function getLogoDataUrl(address) {
-  const logoUrl = logoUrlCache.get(address);
-  if (!logoUrl) return null;
-  return fetchLogoAsDataUrl(logoUrl);
-}
