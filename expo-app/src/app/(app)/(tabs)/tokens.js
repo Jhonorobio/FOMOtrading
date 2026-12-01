@@ -10,12 +10,10 @@ export const pendingTokenRef = { current: null };
 
 export default function TokensScreen() {
   const router = useRouter();
-  const [tab, setTab] = useState('graduados');
+  const [tab, setTab] = useState('telegram');
   const onTokenPress = (t) => {
     pendingTokenRef.current = t;
-    setTimeout(() => {
-      router.push('/(app)/(tabs)/index');
-    }, 100);
+    router.push('/(app)/(tabs)');
   };
 
   return (
@@ -23,7 +21,6 @@ export default function TokensScreen() {
       <View style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 }}>
         <Seg
           options={[
-            { value: 'graduados', label: 'Graduados' },
             { value: 'telegram', label: 'Telegram' },
             { value: 'trending', label: 'Trending' },
           ]}
@@ -31,9 +28,8 @@ export default function TokensScreen() {
           onChange={setTab}
         />
       </View>
-      {tab === 'graduados' && <TokensFeed mode="graduados" onTokenPress={onTokenPress} />}
       {tab === 'telegram' && <TelegramMessagesFeed onTokenPress={onTokenPress} />}
-      {tab === 'trending' && <TokensFeed mode="trending" onTokenPress={onTokenPress} />}
+      {tab === 'trending' && <TokensFeed onTokenPress={onTokenPress} />}
     </Screen>
   );
 }

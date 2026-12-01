@@ -1115,18 +1115,16 @@ async function main() {
             }
           }
 
-          // Fetch FOMO holders (if not already cached)
-          if (t.fomoHolders == null) {
-            try {
-              const holdersResult = await getTopHoldersBatch([{ address: t.address, networkId: 1399811149 }]);
-              const count = holdersResult[t.address];
-              if (count != null) {
-                t.fomoHolders = Number(count);
-                updateDetectedTokenFomoHolders(t.address, t.fomoHolders);
-              }
-            } catch (err) {
-              console.error('[tracker-bg] FOMO holders fetch failed:', err.message);
+          // Fetch FOMO holders (always update, every 10s)
+          try {
+            const holdersResult = await getTopHoldersBatch([{ address: t.address, networkId: 1399811149 }]);
+            const count = holdersResult[t.address];
+            if (count != null) {
+              t.fomoHolders = Number(count);
+              updateDetectedTokenFomoHolders(t.address, t.fomoHolders);
             }
+          } catch (err) {
+            console.error('[tracker-bg] FOMO holders fetch failed:', err.message);
           }
 
           if (calloutFomo >= 8 || calloutAxiom >= 5) {

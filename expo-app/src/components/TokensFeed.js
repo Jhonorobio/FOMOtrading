@@ -1,5 +1,5 @@
-// Tokens feed — shared by the Graduados and Trending tabs
-// (mirror of renderTokens / renderTrending + syncTokensList).
+// Tokens feed — Trending tab
+// (mirror of renderTrending + syncTokensList).
 import { useEffect, useState } from 'react';import { View, Text, Pressable, StyleSheet, ScrollView, Linking, ActivityIndicator } from 'react-native';
 import { api } from '../lib/api';
 import { C } from '../lib/theme';
@@ -9,8 +9,8 @@ import Avatar from './Avatar';
 
 const POLL_MS = 500;
 
-export default function TokensFeed({ mode, onTokenPress }) {
-  // mode: 'graduados' (newest first) | 'trending' (market cap desc)
+export default function TokensFeed({ onTokenPress }) {
+  // mode: 'trending' (market cap desc)
   const [tokens, setTokens] = useState(null);
   const [error, setError] = useState('');
 
@@ -45,8 +45,7 @@ export default function TokensFeed({ mode, onTokenPress }) {
   }, []);
 
   const list = tokens || [];
-  if (mode === 'trending') list.sort((a, b) => Number(b.marketCap || 0) - Number(a.marketCap || 0));
-  else list.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  list.sort((a, b) => Number(b.marketCap || 0) - Number(a.marketCap || 0));
 
   const openOnFomo = async (t) => {
     const url = `https://fomo.family/tokens/${t.chainId}/${t.address}`;
@@ -55,7 +54,7 @@ export default function TokensFeed({ mode, onTokenPress }) {
     } catch {}
   };
 
-  const title = mode === 'trending' ? 'Trending' : 'Discovered tokens';
+  const title = 'Trending';
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={k.scroll}>
@@ -68,8 +67,8 @@ export default function TokensFeed({ mode, onTokenPress }) {
         )}
         {error ? <Notice kind="err" text={error} /> : null}
         {tokens != null && list.length === 0 && !error && (
-          <View style={[k.empty, mode === 'trending' && k.emptyTrending]}>
-            <Text style={k.emptyTitle}>{mode === 'trending' ? 'No trending tokens yet' : 'No tokens yet'}</Text>
+          <View style={k.empty}>
+            <Text style={k.emptyTitle}>No trending tokens yet</Text>
             <Text style={k.emptySub}>The Mobula discovery feed is connecting. Wait a few seconds for live tokens to appear.</Text>
           </View>
         )}
