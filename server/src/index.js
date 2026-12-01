@@ -433,6 +433,15 @@ app.get('/api/tracker/all', async (req, res, next) => {
         console.error('[api/tracker/all] quote fetch failed:', err.message);
       }
     }
+    // Fetch live FOMO holders for all tracked tokens
+    let holdersMapAll = {};
+    if (addresses.length > 0) {
+      try {
+        holdersMapAll = await getTopHoldersBatch(addresses.map((a) => ({ address: a, networkId: 1399811149 })));
+      } catch (err) {
+        console.error('[api/tracker/all] holders fetch failed:', err.message);
+      }
+    }
 
     const tokens = detected.map((t) => {
       const q = quoteMap[t.address];
@@ -464,6 +473,7 @@ app.get('/api/tracker/all', async (req, res, next) => {
         updateDetectedTokenHighestMc(t.address, highestMc);
       }
       if (q?.volume24hUsd != null) updateDetectedTokenVolume(t.address, q.volume24hUsd);
+      if (holdersMapAll[t.address] != null) updateDetectedTokenFomoHolders(t.address, Number(holdersMapAll[t.address]));
       let mcChangePct = null;
       if (entryMc && highestMc && entryMc > 0) {
         mcChangePct = ((highestMc - entryMc) / entryMc) * 100;
@@ -479,6 +489,7 @@ app.get('/api/tracker/all', async (req, res, next) => {
         name: q?.name ?? t.name ?? null,
         logo: q?.imageUrl ?? t.logo ?? null,
         volume24hUsd: q?.volume24hUsd ?? t.volume24hUsd ?? null,
+        fomoHolders: holdersMapAll[t.address] != null ? Number(holdersMapAll[t.address]) : (t.fomoHolders ?? null),
         createdAt: createdAt || t.createdAt,
         ageMinutes,
         stale: !q,
@@ -526,6 +537,15 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
         console.error('[api/tracker/filtered] quote fetch failed:', err.message);
       }
     }
+    // Fetch live FOMO holders for all tracked tokens
+    let holdersMapFiltered = {};
+    if (addresses.length > 0) {
+      try {
+        holdersMapFiltered = await getTopHoldersBatch(addresses.map((a) => ({ address: a, networkId: 1399811149 })));
+      } catch (err) {
+        console.error('[api/tracker/filtered] holders fetch failed:', err.message);
+      }
+    }
 
     const tokens = detected.map((t) => {
       const q = quoteMap[t.address];
@@ -543,6 +563,7 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
         updateDetectedTokenHighestMc(t.address, highestMc);
       }
       if (q?.volume24hUsd != null) updateDetectedTokenVolume(t.address, q.volume24hUsd);
+      if (holdersMapFiltered[t.address] != null) updateDetectedTokenFomoHolders(t.address, Number(holdersMapFiltered[t.address]));
       const createdAt = q?.createdAt || t.createdAt || null;
       let ageMinutes = t.ageMinutes ?? null;
       if (createdAt) {
@@ -570,6 +591,7 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
         name: q?.name ?? t.name ?? null,
         logo: q?.imageUrl ?? t.logo ?? null,
         volume24hUsd: q?.volume24hUsd ?? t.volume24hUsd ?? null,
+        fomoHolders: holdersMapFiltered[t.address] != null ? Number(holdersMapFiltered[t.address]) : (t.fomoHolders ?? null),
         createdAt: createdAt || t.createdAt,
         ageMinutes,
         stale: !q,
@@ -1157,6 +1179,23 @@ async function main() {
           }
         }
       }
+
+    // Update FOMO holders for already-filtered tokens (every cycle)
+    try {
+      const filteredTracked = getTrackedTokens(true);
+      if (filteredTracked.length > 0) {
+        const filteredAddresses = [...new Set(filteredTracked.map((t) => t.address).filter(Boolean))];
+        const filteredHoldersMap = await getTopHoldersBatch(filteredAddresses.map((a) => ({ address: a, networkId: 1399811149 })));
+        for (const t of filteredTracked) {
+          const count = filteredHoldersMap[t.address];
+          if (count != null) {
+            updateDetectedTokenFomoHolders(t.address, Number(count));
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[tracker-bg] filtered holders fetch failed:', err.message);
+    }
     } catch (err) {
       console.error('[tracker-bg] error:', err.message);
     }
