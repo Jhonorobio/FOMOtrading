@@ -111,9 +111,6 @@ export default function TrackerFeed({ mode = 'all' }) {
                 {t.axiomTraders > 0 ? (
                   <Text style={k.cardAxiomTraders}>AxiomT: {t.axiomTraders}</Text>
                 ) : null}
-                {t.fomoHolders != null ? (
-                  <Text style={k.cardFomoHolders}>Holders: {t.fomoHolders}</Text>
-                ) : null}
                 {(t.calloutFomo > 0 || t.calloutAxiom > 0 || t.calloutTwitter > 0 || t.calloutTwitter10k > 0) ? (
                   <Text style={k.cardCallouts}>
                     Calls: {[
@@ -169,7 +166,6 @@ const k = StyleSheet.create({
   cardKol: { color: '#f59e0b', fontSize: 10, marginTop: 2, fontWeight: '600' },
   cardPump: { color: C.green, fontSize: 10, marginTop: 2, fontWeight: '600' },
   cardAxiomTraders: { color: C.paper, fontSize: 10, marginTop: 2, fontWeight: '600' },
-  cardFomoHolders: { color: C.text2, fontSize: 10, marginTop: 2, fontWeight: '600' },
   cardCallouts: { color: C.text, fontSize: 10, marginTop: 2, fontWeight: '600' },
   cardStats: { alignItems: 'flex-end', minWidth: 60 },
   cardStatLabel: { color: C.text3, fontSize: 9, textTransform: 'uppercase', marginBottom: 2 },

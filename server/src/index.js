@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, updateDetectedTokenVolume, updateDetectedTokenFomoHolders, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, updateDetectedTokenVolume, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -17,7 +17,6 @@ import {
 import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, invalidateAccessToken } from './market-data.js';
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
-import { getTopHoldersBatch } from './mobula-http.js';
 import { startTelegramClient, fetchCallouts } from './services/telegram-client.js';
 import { sendTelegramMessage, formatMarketCap } from './telegram.js';
 import {
@@ -154,6 +153,192 @@ app.post('/api/photon-grads/proxy-test', requireSession, async (req, res) => {
 });
 
 /* ---------------- Telegram client (capture messages from channels) ---------------- */
+
+/* ---------------- Tracker (monitored channels) ---------------- */
+const TRACKED_CHANNELS = ['2270552242', '2589360530'];
+
+app.get('/api/tracker/all', async (req, res, next) => {
+  try {
+    const limit = Number(req.query.limit) || 50;
+    const offset = Number(req.query.offset) || 0;
+    const detected = getTrackedTokens(false); // non-filtered tracked tokens
+
+    // Fetch live quotes for all tracked tokens
+    const addresses = [...new Set(detected.map((t) => t.address).filter(Boolean))];
+    let quoteMap = {};
+    if (addresses.length > 0) {
+      try {
+        quoteMap = await fetchQuotesBatch(addresses);
+      } catch (err) {
+        console.error('[api/tracker/all] quote fetch failed:', err.message);
+      }
+    }
+
+    const tokens = detected.map((t) => {
+      const q = quoteMap[t.address];
+      const liveMc = q?.marketCapUsd ?? t.marketCapUsd ?? null;
+      // Delete if MC < $5,000
+      if (liveMc != null && liveMc < 5000) {
+        deleteDetectedTokenByAddress(t.address);
+        console.log(`[api/tracker/all] Deleted ${t.symbol || t.address.slice(0, 8)}: MC $${liveMc} < $5,000`);
+        return null;
+      }
+      const createdAt = q?.createdAt || t.createdAt || null;
+      let ageMinutes = t.ageMinutes ?? null;
+      if (createdAt) {
+        const createdMs = new Date(createdAt).getTime();
+        if (Number.isFinite(createdMs) && createdMs > 0) {
+          ageMinutes = Math.round((Date.now() - createdMs) / 60000);
+        }
+      }
+      // Delete if age > 180 min (3 hours)
+      if (ageMinutes != null && ageMinutes > 180) {
+        deleteDetectedTokenByAddress(t.address);
+        console.log(`[api/tracker/all] Deleted ${t.symbol || t.address.slice(0, 8)}: age ${ageMinutes}min > 180min`);
+        return null;
+      }
+      const entryMc = t.entryMarketCapUsd ?? t.marketCapUsd ?? null;
+      let highestMc = t.highestMarketCapUsd ?? entryMc;
+      if (liveMc && liveMc > (highestMc || 0)) {
+        highestMc = liveMc;
+        updateDetectedTokenHighestMc(t.address, highestMc);
+      }
+      if (q?.volume24hUsd != null) updateDetectedTokenVolume(t.address, q.volume24hUsd);
+           let mcChangePct = null;
+      if (entryMc && highestMc && entryMc > 0) {
+        mcChangePct = ((highestMc - entryMc) / entryMc) * 100;
+      }
+      return {
+        ...t,
+        priceUsd: q?.priceUsd ?? t.priceUsd ?? null,
+        marketCapUsd: liveMc,
+        entryMarketCapUsd: entryMc,
+        highestMarketCapUsd: highestMc,
+        mcChangePct,
+        symbol: q?.symbol ?? t.symbol ?? null,
+        name: q?.name ?? t.name ?? null,
+        logo: q?.imageUrl ?? t.logo ?? null,
+        volume24hUsd: q?.volume24hUsd ?? t.volume24hUsd ?? null,
+        createdAt: createdAt || t.createdAt,
+        ageMinutes,
+        stale: !q,
+      };
+    }).filter(Boolean);
+
+    /* DISABLED_TEMP: remove tracker notification from telegram endpoint
+    for (const t of tokens) {
+      if (!isTrackerTokenNotified(t.address)) {
+        const msg = `ðŸ”” <b>Token filtrado en Tracker</b>\n` +
+          `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+          (t.name ? `Name: ${t.name}\n` : '') +
+          `Address: <code>${t.address}</code>\n` +
+          `MK: ${formatMarketCap(t.marketCapUsd)} | Vol24h: ${formatMarketCap(t.volume24hUsd)} | Age: ${t.ageMinutes != null ? t.ageMinutes + 'm' : 'â€”'}\n` +
+          `FOMO: ${t.calloutFomo || 0} | Axiom: ${t.calloutAxiom || 0} | KOL: ${t.kolTraders || 0} | Pump: ${t.pumpTraders || 0}\n` +
+          `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+          `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
+          `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
+        sendTelegramMessage(msg).then((ok) => {
+          if (ok) markTrackerTokenNotified(t.address);
+        }).catch(() => {});
+      }
+    }
+    */
+
+    res.json({ tokens, count: tokens.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/tracker/filtered', async (req, res, next) => {
+  try {
+    const limit = Number(req.query.limit) || 50;
+    const offset = Number(req.query.offset) || 0;
+    const detected = getTrackedTokens(true); // already filtered tracked tokens
+
+    const addresses = [...new Set(detected.map((t) => t.address).filter(Boolean))];
+    let quoteMap = {};
+    if (addresses.length > 0) {
+      try {
+        quoteMap = await fetchQuotesBatch(addresses);
+      } catch (err) {
+        console.error('[api/tracker/filtered] quote fetch failed:', err.message);
+      }
+    }
+
+    const tokens = detected.map((t) => {
+      const q = quoteMap[t.address];
+      const liveMc = q?.marketCapUsd ?? t.marketCapUsd ?? null;
+      // Delete if MC < $5,000
+      if (liveMc != null && liveMc < 5000) {
+        deleteDetectedTokenByAddress(t.address);
+        console.log(`[api/tracker/filtered] Deleted ${t.symbol || t.address.slice(0, 8)}: MC $${liveMc} < $5,000`);
+        return null;
+      }
+      const entryMc = t.entryMarketCapUsd ?? t.marketCapUsd ?? null;
+      let highestMc = t.highestMarketCapUsd ?? entryMc;
+      if (liveMc && liveMc > (highestMc || 0)) {
+        highestMc = liveMc;
+        updateDetectedTokenHighestMc(t.address, highestMc);
+      }
+      if (q?.volume24hUsd != null) updateDetectedTokenVolume(t.address, q.volume24hUsd);
+           const createdAt = q?.createdAt || t.createdAt || null;
+      let ageMinutes = t.ageMinutes ?? null;
+      if (createdAt) {
+        const createdMs = new Date(createdAt).getTime();
+        if (Number.isFinite(createdMs) && createdMs > 0) {
+          ageMinutes = Math.round((Date.now() - createdMs) / 60000);
+        }
+      }
+      // Filter: age <= 300 min (5h) AND (calloutFomo >= 8 AND calloutAxiom >= 3)
+      if (ageMinutes != null && ageMinutes > 300) return null;
+      if ((t.calloutFomo || 0) < 8 || (t.calloutAxiom || 0) < 3) return null;
+
+      let mcChangePct = null;
+      if (entryMc && highestMc && entryMc > 0) {
+        mcChangePct = ((highestMc - entryMc) / entryMc) * 100;
+      }
+      return {
+        ...t,
+        priceUsd: q?.priceUsd ?? t.priceUsd ?? null,
+        marketCapUsd: liveMc,
+        entryMarketCapUsd: entryMc,
+        highestMarketCapUsd: highestMc,
+        mcChangePct,
+        symbol: q?.symbol ?? t.symbol ?? null,
+        name: q?.name ?? t.name ?? null,
+        logo: q?.imageUrl ?? t.logo ?? null,
+        volume24hUsd: q?.volume24hUsd ?? t.volume24hUsd ?? null,
+        createdAt: createdAt || t.createdAt,
+        ageMinutes,
+        stale: !q,
+      };
+    }).filter(Boolean);
+
+    // Send Telegram notification for newly filtered tokens in tracker
+    for (const t of tokens) {
+      if (!isTrackerTokenNotified(t.address)) {
+        const msg = `ðŸ”” <b>Token filtrado en Tracker</b>\n` +
+          `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+          (t.name ? `Name: ${t.name}\n` : '') +
+          `Address: <code>${t.address}</code>\n` +
+          `MK: ${formatMarketCap(t.marketCapUsd)} | Age: ${t.ageMinutes != null ? t.ageMinutes + 'm' : 'â€”'}\n` +
+          `FOMO: ${t.calloutFomo || 0} | Axiom: ${t.calloutAxiom || 0} | KOL: ${t.kolTraders || 0} | Pump: ${t.pumpTraders || 0}\n` +
+          `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+          `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
+          `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
+        sendTelegramMessage(msg).then((ok) => {
+          if (ok) markTrackerTokenNotified(t.address);
+        }).catch(() => {});
+      }
+    }
+
+    res.json({ tokens, count: tokens.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
 
 /* ---------------- telemetry.io auth (refresh token) ---------------- */
 
@@ -513,19 +698,7 @@ async function main() {
             }
           }
 
-          // Fetch FOMO holders (always update, every 10s)
-          try {
-            const holdersResult = await getTopHoldersBatch([{ address: t.address, networkId: 1399811149 }]);
-            const count = holdersResult[t.address];
-            if (count != null) {
-              t.fomoHolders = Number(count);
-              updateDetectedTokenFomoHolders(t.address, t.fomoHolders);
-            }
-          } catch (err) {
-            console.error('[tracker-bg] FOMO holders fetch failed:', err.message);
-          }
-
-          if (calloutFomo >= 8 && calloutAxiom >= 3 && (t.fomoHolders || 0) >= 30) {
+          if (calloutFomo >= 8 && calloutAxiom >= 3) {
             // Mark as filtered
             markTokenFiltered(t.address);
             console.log(`[tracker-bg] Token filtered: ${t.symbol || t.address.slice(0, 8)} (FOMO: ${calloutFomo}, Axiom: ${calloutAxiom})`);
@@ -538,7 +711,6 @@ async function main() {
                 `Address: <code>${t.address}</code>\n` +
                 `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Vol24h: ${formatMarketCap(q?.volume24hUsd ?? t.volume24hUsd)} | Age: ${ageMinutes}m\n` +
                 `FOMO: ${calloutFomo} | Axiom: ${calloutAxiom} | KOL: ${t.kolTraders || 0} | Pump: ${t.pumpTraders || 0}\n` +
-                (t.fomoHolders != null ? `Holders: ${t.fomoHolders}\n` : '') +
                 `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
                 `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
                 `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
@@ -549,23 +721,6 @@ async function main() {
           }
         }
       }
-
-    // Update FOMO holders for already-filtered tokens (every cycle)
-    try {
-      const filteredTracked = getTrackedTokens(true);
-      if (filteredTracked.length > 0) {
-        const filteredAddresses = [...new Set(filteredTracked.map((t) => t.address).filter(Boolean))];
-        const filteredHoldersMap = await getTopHoldersBatch(filteredAddresses.map((a) => ({ address: a, networkId: 1399811149 })));
-        for (const t of filteredTracked) {
-          const count = filteredHoldersMap[t.address];
-          if (count != null) {
-            updateDetectedTokenFomoHolders(t.address, Number(count));
-          }
-        }
-      }
-    } catch (err) {
-      console.error('[tracker-bg] filtered holders fetch failed:', err.message);
-    }
     } catch (err) {
       console.error('[tracker-bg] error:', err.message);
     }

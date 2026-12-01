@@ -20,7 +20,6 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { saveTelegramMessage, saveDetectedToken, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, updateDetectedTokenFomoHolders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
-import { getTopHoldersBatch } from '../mobula-http.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
 
 const DATA_DIR = join(process.cwd(), 'data');
@@ -393,17 +392,6 @@ async function fetchAxiomTraders(address) {
  * Fetch FOMO holders count from FOMO API (prod-api.fomo.family/hodlers/top).
  * Uses Mobula auth token (Privy). Returns { count } or null on failure.
  */
-async function fetchFomoHolders(address) {
-  try {
-    const result = await getTopHoldersBatch([{ address, networkId: 1399811149 }]);
-    const count = result[address];
-    if (count == null) return null;
-    return { count: Number(count) };
-  } catch (err) {
-    console.warn('[telegram-client] FOMO holders fetch failed for', address.slice(0, 8), err.message);
-    return null;
-  }
-}
 
 /**
  * Fetch callout counts per platform from GMGN API (excludes gmgn platform).
@@ -501,12 +489,11 @@ async function fetchTokenInfo(address, messageRecord) {
     }
 
     // Fetch all GMGN filters in parallel
-    const [fomoRes, kolRes, pumpRes, axiomTradersRes, fomoHoldersRes, calloutsRes] = await Promise.all([
+    const [fomoRes, kolRes, pumpRes, axiomTradersRes, calloutsRes] = await Promise.all([
       fetchFomoTraders(address),
       fetchKolTraders(address),
       fetchPumpTraders(address),
       fetchAxiomTraders(address),
-      fetchFomoHolders(address),
       fetchCallouts(address),
     ]);
 
@@ -514,8 +501,7 @@ async function fetchTokenInfo(address, messageRecord) {
     const kolTraders = kolRes?.count || 0;
     const pumpTraders = pumpRes?.count || 0;
     const axiomTraders = axiomTradersRes?.count || 0;
-    const fomoHolders = fomoHoldersRes?.count ?? null;
-    const calloutFomo = calloutsRes?.fomo || 0;
+        const calloutFomo = calloutsRes?.fomo || 0;
     const calloutAxiom = calloutsRes?.axiom || 0;
     const calloutTwitter = calloutsRes?.twitter || 0;
     const calloutTwitter10k = calloutsRes?.twitter10k || 0;
@@ -545,8 +531,7 @@ async function fetchTokenInfo(address, messageRecord) {
       communityCallouts: 0,
       pumpTraders,
       axiomTraders,
-      fomoHolders,
-      calloutFomo,
+        calloutFomo,
       calloutAxiom,
       calloutTwitter,
       calloutTwitter10k,
