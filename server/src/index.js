@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, updateDetectedTokenVolume, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, updateDetectedTokenVolume, updateDetectedTokenGraduatedAt, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -197,6 +197,17 @@ app.get('/api/tracker/all', async (req, res, next) => {
         console.log(`[api/tracker/all] Deleted ${t.symbol || t.address.slice(0, 8)}: age ${ageMinutes}min > 180min`);
         return null;
       }
+      // Delete if age > 120 min but not graduated within last 30 min
+      if (ageMinutes != null && ageMinutes > 120) {
+        const graduatedAt = t.graduatedAt || null;
+        const graduatedMinAgo = graduatedAt != null ? Math.round((Date.now() - graduatedAt) / 60000) : null;
+        const recentlyGraduated = graduatedAt != null && graduatedMinAgo != null && graduatedMinAgo <= 30;
+        if (!recentlyGraduated) {
+          deleteDetectedTokenByAddress(t.address);
+          console.log(`[api/tracker/all] Deleted ${t.symbol || t.address.slice(0, 8)}: age ${ageMinutes}min > 120min, not recently graduated`);
+          return null;
+        }
+      }
       const entryMc = t.entryMarketCapUsd ?? t.marketCapUsd ?? null;
       let highestMc = t.highestMarketCapUsd ?? entryMc;
       if (liveMc && liveMc > (highestMc || 0)) {
@@ -290,8 +301,13 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
           ageMinutes = Math.round((Date.now() - createdMs) / 60000);
         }
       }
-      // Filter: age <= 300 min (5h) AND (calloutFomo >= 8 AND calloutAxiom >= 2)
+      // Filter: age <= 120 min (or graduated within last 30 min) AND (calloutFomo >= 8 AND calloutAxiom >= 2)
       if (ageMinutes != null && ageMinutes > 300) return null;
+      if (ageMinutes != null && ageMinutes > 120) {
+        const graduatedMinAgo = t.graduatedAt != null ? Math.round((Date.now() - t.graduatedAt) / 60000) : null;
+        const recentlyGraduated = t.graduatedAt != null && graduatedMinAgo != null && graduatedMinAgo <= 30;
+        if (!recentlyGraduated) return null;
+      }
       if ((t.calloutFomo || 0) < 8 || (t.calloutAxiom || 0) < 2) return null;
 
       let mcChangePct = null;
@@ -311,6 +327,7 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
         volume24hUsd: q?.volume24hUsd ?? t.volume24hUsd ?? null,
         createdAt: createdAt || t.createdAt,
         ageMinutes,
+        graduatedAt: t.graduatedAt,
         stale: !q,
       };
     }).filter(Boolean);
@@ -659,6 +676,12 @@ async function main() {
           t.volume24hUsd = q.volume24hUsd;
           updateDetectedTokenVolume(t.address, q.volume24hUsd);
         }
+        // Track graduation: if token just graduated, record graduated_at
+        if (q?.hasGraduated && !t.graduatedAt) {
+          updateDetectedTokenGraduatedAt(t.address, Date.now());
+          t.graduatedAt = Date.now();
+          console.log(`[tracker-bg] Token graduated: ${t.symbol || t.address.slice(0, 8)}`);
+        }
         const createdAt = q?.createdAt || t.createdAt || null;
         let ageMinutes = t.ageMinutes ?? null;
         if (createdAt) {
@@ -678,6 +701,17 @@ async function main() {
           deleteDetectedTokenByAddress(t.address);
           console.log(`[tracker-bg] Deleted ${t.symbol || t.address.slice(0, 8)}: age ${ageMinutes}min > 180min`);
           continue;
+        }
+        // Delete if age > 120 min but not graduated within last 30 min
+        if (ageMinutes != null && ageMinutes > 120) {
+          const graduatedAt = t.graduatedAt || null;
+          const graduatedMinAgo = graduatedAt != null ? Math.round((Date.now() - graduatedAt) / 60000) : null;
+          const recentlyGraduated = graduatedAt != null && graduatedMinAgo != null && graduatedMinAgo <= 30;
+          if (!recentlyGraduated) {
+            deleteDetectedTokenByAddress(t.address);
+            console.log(`[tracker-bg] Deleted ${t.symbol || t.address.slice(0, 8)}: age ${ageMinutes}min > 120min, not recently graduated`);
+            continue;
+          }
         }
 
         // Check if token passes filters (age <= 120min, FOMO >= 8 or Axiom >= 5)

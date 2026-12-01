@@ -159,6 +159,7 @@ const SCHEMA = `
     created_at TEXT,
     entry_market_cap_usd REAL,
     highest_market_cap_usd REAL,
+    graduated_at INTEGER,
     detected_at INTEGER NOT NULL,
     UNIQUE(message_id, address)
   );
@@ -258,6 +259,9 @@ function migrate() {
     }
     if (!colNames('telegram_detected_tokens').includes('filtered_at')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN filtered_at INTEGER');
+    }
+    if (!colNames('telegram_detected_tokens').includes('graduated_at')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN graduated_at INTEGER');
     }
     // Set tracked = 1 for tokens from tracked channels
     exec("UPDATE telegram_detected_tokens SET tracked = 1 WHERE chat_id IN ('2270552242', '2589360530', '-1002270552242', '-1002589360530') OR REPLACE(chat_id, '-100', '') IN ('2270552242', '2589360530')");
@@ -406,7 +410,7 @@ export function saveDetectedToken(t) {
     // Update existing row with fresh telemetry data, but keep original detected_at and entry_market_cap_usd
     // Also update highest_market_cap_usd only if new value is higher (high water mark)
     const stmt = d.prepare(
-      'UPDATE telegram_detected_tokens SET chat_id = ?, chat_title = ?, symbol = ?, name = ?, market_cap_usd = ?, price_usd = ?, volume_24h_usd = ?, logo = ?, age_minutes = ?, created_at = ?, fomo_holders = COALESCE(?, fomo_holders), callout_fomo = ?, callout_axiom = ?, callout_twitter = ?, callout_twitter_10k = ?, tracked = ?, entry_market_cap_usd = COALESCE(entry_market_cap_usd, ?), highest_market_cap_usd = CASE WHEN highest_market_cap_usd IS NULL OR ? > highest_market_cap_usd THEN ? ELSE highest_market_cap_usd END WHERE id = ?'
+      'UPDATE telegram_detected_tokens SET chat_id = ?, chat_title = ?, symbol = ?, name = ?, market_cap_usd = ?, price_usd = ?, volume_24h_usd = ?, logo = ?, age_minutes = ?, created_at = ?, fomo_holders = COALESCE(?, fomo_holders), callout_fomo = ?, callout_axiom = ?, callout_twitter = ?, callout_twitter_10k = ?, tracked = ?, entry_market_cap_usd = COALESCE(entry_market_cap_usd, ?), highest_market_cap_usd = CASE WHEN highest_market_cap_usd IS NULL OR ? > highest_market_cap_usd THEN ? ELSE highest_market_cap_usd END, graduated_at = ? WHERE id = ?'
     );
     stmt.run([
       t.chatId,
@@ -428,6 +432,7 @@ export function saveDetectedToken(t) {
       t.marketCapUsd ?? null, // only set entry if null (first time)
       t.marketCapUsd ?? null, // for CASE comparison
       t.marketCapUsd ?? null, // for CASE assignment
+      t.graduatedAt ?? null,
       existing.id,
     ]);
     stmt.free();
@@ -436,7 +441,7 @@ export function saveDetectedToken(t) {
 
   // New token: insert
   const stmt = d.prepare(
-    'INSERT INTO telegram_detected_tokens (id, message_id, chat_id, chat_title, address, symbol, name, market_cap_usd, price_usd, volume_24h_usd, logo, axiom_callouts, axiom_callers, fomo_traders, kol_traders, community_callouts, pump_traders, axiom_traders, fomo_holders, callout_fomo, callout_axiom, callout_twitter, callout_twitter_10k, age_minutes, created_at, entry_market_cap_usd, highest_market_cap_usd, tracked, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO telegram_detected_tokens (id, message_id, chat_id, chat_title, address, symbol, name, market_cap_usd, price_usd, volume_24h_usd, logo, axiom_callouts, axiom_callers, fomo_traders, kol_traders, community_callouts, pump_traders, axiom_traders, fomo_holders, callout_fomo, callout_axiom, callout_twitter, callout_twitter_10k, age_minutes, created_at, entry_market_cap_usd, highest_market_cap_usd, tracked, graduated_at, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   stmt.run([
     t.id,
@@ -467,6 +472,7 @@ export function saveDetectedToken(t) {
     t.marketCapUsd ?? null, // entry_market_cap_usd = market cap at first detection
     t.marketCapUsd ?? null, // highest_market_cap_usd = starts as entry
     t.tracked ?? 0,
+    t.graduatedAt ?? null,
     t.detectedAt || Date.now(),
   ]);
   stmt.free();
@@ -542,6 +548,14 @@ export function updateDetectedTokenVolume(address, volume) {
   stmt.free();
 }
 
+export function updateDetectedTokenGraduatedAt(address, graduatedAt) {
+  const d = requireDb();
+  dirty = true;
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET graduated_at = ? WHERE address = ?');
+  stmt.run([graduatedAt, address]);
+  stmt.free();
+}
+
 export function updateDetectedTokenHighestMc(address, highestMc) {
   const d = requireDb();
   dirty = true;
@@ -595,6 +609,7 @@ export function getTrackedTokens(filtered = null) {
     createdAt: r.created_at,
     entryMarketCapUsd: r.entry_market_cap_usd,
     highestMarketCapUsd: r.highest_market_cap_usd,
+    graduatedAt: r.graduated_at,
     detectedAt: r.detected_at,
   }));
 }
