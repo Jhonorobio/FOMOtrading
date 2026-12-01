@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, Pressable, StyleSheet, ScrollView } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { pendingTokenRef } from './tokens';
 import { api, ApiError, getServerUrl } from '../../../lib/api';
 import { useSession } from '../../../lib/session';
 import { C } from '../../../lib/theme';
@@ -130,29 +129,7 @@ function TradePanel({ me, setMe }) {
   const [customPresets, setCustomPresets] = useState({ buy: null, sell: null });
   const addressInput = useRef(null);
 
-  // Auto-load a token passed from the Tokens tab via module-level ref
-  useEffect(() => {
-    if (pendingTokenRef.current) {
-      const t = pendingTokenRef.current;
-      pendingTokenRef.current = null;
-      const r = `${t.chainId}:${t.address}`;
-      setRef(r);
-      loadManual(r);
-    }
-  }, []);
 
-  // Also check on focus
-  useFocusEffect(
-    useCallback(() => {
-      if (pendingTokenRef.current) {
-        const t = pendingTokenRef.current;
-        pendingTokenRef.current = null;
-        const r = `${t.chainId}:${t.address}`;
-        setRef(r);
-        loadManual(r);
-      }
-    }, []),
-  );
 
   const symbol = (quote && quote.symbol) || (token ? token.chain.toUpperCase() : '') || 'token';
   const cash = me?.account?.cashBalance ?? 0;

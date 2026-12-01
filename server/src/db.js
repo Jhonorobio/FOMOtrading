@@ -395,45 +395,6 @@ export function saveTelegramMessage(msg) {
   stmt.free();
 }
 
-export function getTelegramMessages({ chatId, limit = 50, offset = 0, since } = {}) {
-  let sql = 'SELECT * FROM telegram_messages WHERE 1=1';
-  const params = [];
-  if (chatId) { sql += ' AND chat_id = ?'; params.push(chatId); }
-  if (since) { sql += ' AND message_date >= ?'; params.push(since); }
-  sql += ' ORDER BY message_date DESC LIMIT ? OFFSET ?';
-  params.push(limit, offset);
-  const rows = all(sql, params);
-  return rows.map((r) => ({
-    id: r.id,
-    chatId: r.chat_id,
-    chatTitle: r.chat_title,
-    senderId: r.sender_id,
-    senderName: r.sender_name,
-    text: r.message_text,
-    date: r.message_date,
-    hasMedia: !!r.has_media,
-    mediaType: r.media_type,
-    createdAt: r.created_at,
-  }));
-}
-
-export function getTelegramChats() {
-  const rows = all('SELECT chat_id, chat_title, COUNT(*) as count, MAX(message_date) as last_date FROM telegram_messages GROUP BY chat_id ORDER BY last_date DESC');
-  return rows.map((r) => ({
-    chatId: r.chat_id,
-    chatTitle: r.chat_title,
-    count: r.count,
-    lastDate: r.last_date,
-  }));
-}
-
-export function getTelegramMessageCount() {
-  const row = get('SELECT COUNT(*) as c FROM telegram_messages');
-  return row ? row.c : 0;
-}
-
-/* ---------------- telegram detected tokens ---------------- */
-
 export function saveDetectedToken(t) {
   const d = requireDb();
   dirty = true;
@@ -509,56 +470,6 @@ export function saveDetectedToken(t) {
     t.detectedAt || Date.now(),
   ]);
   stmt.free();
-}
-
-export function getDetectedTokens({ chatId, limit = 50, offset = 0, since } = {}) {
-  // Deduplicate by address: keep only the first (oldest) detection per token
-  let sql = 'SELECT t.* FROM telegram_detected_tokens t ' +
-    'INNER JOIN (SELECT address, MIN(detected_at) as min_date FROM telegram_detected_tokens GROUP BY address) latest ' +
-    'ON t.address = latest.address AND t.detected_at = latest.min_date ' +
-    'WHERE 1=1';
-  const params = [];
-  if (chatId) { sql += ' AND t.chat_id = ?'; params.push(chatId); }
-  if (since) { sql += ' AND t.detected_at >= ?'; params.push(since); }
-  sql += ' ORDER BY t.detected_at DESC LIMIT ? OFFSET ?';
-  params.push(limit, offset);
-  const rows = all(sql, params);
-  return rows.map((r) => ({
-    id: r.id,
-    messageId: r.message_id,
-    chatId: r.chat_id,
-    chatTitle: r.chat_title,
-    address: r.address,
-    symbol: r.symbol,
-    name: r.name,
-    marketCapUsd: r.market_cap_usd,
-    priceUsd: r.price_usd,
-    volume24hUsd: r.volume_24h_usd,
-    logo: r.logo,
-    entryMarketCapUsd: r.entry_market_cap_usd,
-    highestMarketCapUsd: r.highest_market_cap_usd,
-    axiomCallouts: r.axiom_callouts || 0,
-    axiomCallers: r.axiom_callers ? JSON.parse(r.axiom_callers) : null,
-    fomoTraders: r.fomo_traders || 0,
-    kolTraders: r.kol_traders || 0,
-    communityCallouts: r.community_callouts || 0,
-    pumpTraders: r.pump_traders || 0,
-    axiomTraders: r.axiom_traders || 0,
-    fomoHolders: r.fomo_holders,
-    tracked: !!r.tracked,
-    calloutFomo: r.callout_fomo || 0,
-    calloutAxiom: r.callout_axiom || 0,
-    calloutTwitter: r.callout_twitter || 0,
-    calloutTwitter10k: r.callout_twitter_10k || 0,
-    ageMinutes: r.age_minutes,
-    createdAt: r.created_at,
-    detectedAt: r.detected_at,
-  }));
-}
-
-export function getDetectedTokenCount() {
-  const row = get('SELECT COUNT(*) as c FROM telegram_detected_tokens');
-  return row ? row.c : 0;
 }
 
 export function updateDetectedTokenAxiom(address, callouts, callers) {
@@ -714,15 +625,6 @@ export function deleteDetectedToken(id) {
   return info.changes;
 }
 
-export function deleteDetectedTokensBelowMc(minMc) {
-  const d = requireDb();
-  dirty = true;
-  const stmt = d.prepare('DELETE FROM telegram_detected_tokens WHERE market_cap_usd IS NOT NULL AND market_cap_usd < ?');
-  const info = stmt.run([minMc]);
-  stmt.free();
-  return info.changes;
-}
-
 export function deleteDetectedTokenByAddress(address) {
   const d = requireDb();
   dirty = true;
@@ -786,16 +688,6 @@ export function markTrackerTokenNotified(address) {
   stmt.free();
 }
 
-export function clearDetectedTokens() {
-  const d = requireDb();
-  dirty = true;
-  const stmt = d.prepare('DELETE FROM telegram_detected_tokens');
-  const info = stmt.run();
-  stmt.free();
-  return info.changes;
-}
-
-/** Persiste la DB de inmediato (evita perder marcas de notificados entre ticks de 30s). */
 export function flushDb() {
   if (!dirty) return false;
   saveDb();

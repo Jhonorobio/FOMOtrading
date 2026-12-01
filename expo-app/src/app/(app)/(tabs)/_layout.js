@@ -1,5 +1,5 @@
 // Bottom tab bar — icons + labels like the side panel nav (.nav chips),
-// 5 entries: Trade / Portfolio / History / Tokens / Settings.
+// 5 entries: Trade / Portfolio / History / Tracker / Settings.
 // Icons: Ionicons (@expo/vector-icons), picked to match the web's Phosphor glyphs
 // (wallet, history, trendUp, gear) from src/components/icons.js.
 import { Tabs } from 'expo-router';
@@ -11,7 +11,6 @@ const TAB_ICONS = {
   index: ['swap-horizontal', 'swap-horizontal-outline'],
   portfolio: ['wallet', 'wallet-outline'],
   history: ['time', 'time-outline'],
-  tokens: ['layers', 'layers-outline'],
   tracker: ['analytics', 'analytics-outline'],
   settings: ['settings', 'settings-outline'],
 };
@@ -35,7 +34,6 @@ export default function TabsLayout() {
       <Tabs.Screen name="index" options={{ title: 'Trade' }} />
       <Tabs.Screen name="portfolio" options={{ title: 'Portfolio' }} />
       <Tabs.Screen name="history" options={{ title: 'History' }} />
-      <Tabs.Screen name="tokens" options={{ title: 'Tokens' }} />
       <Tabs.Screen name="tracker" options={{ title: 'Tracker' }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
     </Tabs>
