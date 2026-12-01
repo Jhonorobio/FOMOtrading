@@ -290,7 +290,7 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
           ageMinutes = Math.round((Date.now() - createdMs) / 60000);
         }
       }
-      // Filter: age <= 300 min (5h) AND (calloutFomo >= 8 AND calloutAxiom >= 2)
+      // Filter: age <= 300 min (5h) AND (calloutFomo >= 2 AND calloutAxiom >= 2)
       if (ageMinutes != null && ageMinutes > 300) return null;
       if ((t.calloutFomo || 0) < 8 || (t.calloutAxiom || 0) < 2) return null;
 
@@ -636,7 +636,7 @@ async function main() {
   startPhotonGradsPoller();
 
   // Tracker background job: check tracked tokens for filter criteria every 10s
-  // When a token passes filters (age <= 120min, MC >= $5k, FOMO >= 8 AND Axiom >= 3 AND holders >= 30),
+  // When a token passes filters (age <= 120min, MC >= $5k, FOMO >= 2 AND Axiom >= 2),
   // mark it as filtered and send a Telegram notification.
   const TRACKED_CHANNELS = ['2270552242', '2589360530'];
   async function trackerBackgroundJob() {
@@ -681,12 +681,12 @@ async function main() {
           continue;
         }
 
-        // Check if token passes filters (age <= 120min, FOMO >= 8 or Axiom >= 5)
+        // Check if token passes filters (age <= 120min, FOMO >= 2 AND Axiom >= 2)
         if (ageMinutes != null && ageMinutes <= 120) {
           // Re-fetch callouts if needed
           let calloutFomo = t.calloutFomo || 0;
           let calloutAxiom = t.calloutAxiom || 0;
-          if (calloutFomo < 8 || calloutAxiom < 2) {
+          if (calloutFomo < 2 || calloutAxiom < 2) {
             try {
               const counts = await fetchCallouts(t.address);
               if (counts) {
@@ -699,7 +699,7 @@ async function main() {
             }
           }
 
-          if (calloutFomo >= 8 && calloutAxiom >= 2) {
+          if (calloutFomo >= 2 && calloutAxiom >= 2) {
             // Mark as filtered
             markTokenFiltered(t.address);
             console.log(`[tracker-bg] Token filtered: ${t.symbol || t.address.slice(0, 8)} (FOMO: ${calloutFomo}, Axiom: ${calloutAxiom})`);
