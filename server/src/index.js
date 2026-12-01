@@ -290,9 +290,9 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
           ageMinutes = Math.round((Date.now() - createdMs) / 60000);
         }
       }
-      // Filter: age <= 300 min (5h) AND (calloutFomo >= 8 AND calloutAxiom >= 3)
+      // Filter: age <= 300 min (5h) AND (calloutFomo >= 8 AND calloutAxiom >= 2)
       if (ageMinutes != null && ageMinutes > 300) return null;
-      if ((t.calloutFomo || 0) < 8 || (t.calloutAxiom || 0) < 3) return null;
+      if ((t.calloutFomo || 0) < 8 || (t.calloutAxiom || 0) < 2) return null;
 
       let mcChangePct = null;
       if (entryMc && highestMc && entryMc > 0) {
@@ -685,7 +685,7 @@ async function main() {
           // Re-fetch callouts if needed
           let calloutFomo = t.calloutFomo || 0;
           let calloutAxiom = t.calloutAxiom || 0;
-          if (calloutFomo < 8 || calloutAxiom < 3) {
+          if (calloutFomo < 8 || calloutAxiom < 2) {
             try {
               const counts = await fetchCallouts(t.address);
               if (counts) {
@@ -698,7 +698,7 @@ async function main() {
             }
           }
 
-          if (calloutFomo >= 8 && calloutAxiom >= 3) {
+          if (calloutFomo >= 8 && calloutAxiom >= 2) {
             // Mark as filtered
             markTokenFiltered(t.address);
             console.log(`[tracker-bg] Token filtered: ${t.symbol || t.address.slice(0, 8)} (FOMO: ${calloutFomo}, Axiom: ${calloutAxiom})`);
