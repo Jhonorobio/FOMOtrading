@@ -18,7 +18,7 @@ import { StringSession } from 'teleproto/sessions';
 import { NewMessage } from 'teleproto/events';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { saveTelegramMessage, saveDetectedToken, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, updateDetectedTokenFomoHolders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
+import { saveTelegramMessage, saveDetectedToken, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
 
