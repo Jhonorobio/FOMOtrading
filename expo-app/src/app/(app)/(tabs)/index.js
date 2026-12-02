@@ -3,7 +3,7 @@
 // fomo.family link, DexScreener link, `chain:address`, or a bare Solana mint address.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, Pressable, StyleSheet, ScrollView } from 'react-native';
-import { useFocusEffect, useSearchParams } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, getServerUrl } from '../../../lib/api';
 import { useSession } from '../../../lib/session';
 import { C } from '../../../lib/theme';
@@ -21,12 +21,12 @@ const FEE_RATE = 0.001;
 
 export default function TradeScreen() {
   const { me, meLoaded, setMe } = useSession();
-  const searchParams = useSearchParams();
+  const searchParams = useLocalSearchParams();
   const [lastRef, setLastRef] = useState('');
 
   // Auto-load token from URL ref (e.g. from Tracker token card click)
   useEffect(() => {
-    const ref = searchParams.get('ref');
+    const ref = searchParams.ref;
     if (ref && ref !== lastRef) {
       setTimeout(() => setLastRef(ref), 0);
     }
