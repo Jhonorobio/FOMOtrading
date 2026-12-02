@@ -473,13 +473,9 @@ async function fetchTokenInfo(address, messageRecord) {
 
     const isTracked = TRACKED_CHANNELS.includes(String(messageRecord.chatId).replace(/^-100/, ''));
 
-    // Reject tokens with market cap < $42,000 (only for non-tracked channels)
+    // Only detect tokens from tracked channels; ignore all others entirely
     if (!isTracked) {
-      const mc = quote.marketCapUsd || 0;
-      if (mc > 0 && mc < 42000) {
-        console.log(`[telegram-client] Rejected ${quote.symbol || address.slice(0, 8)}: market cap $${mc} < $42,000 (non-tracked channel)`);
-        return;
-      }
+      return;
     }
 
     // Reject tokens older than 2 hours (age > 120 minutes)
