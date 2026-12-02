@@ -1,6 +1,6 @@
 // TRADE TAB — replica of the side panel Trade view (asset strip + src/components/trade-panel.js).
 // On mobile there is no fomo.family page to read, so the token is entered manually:
-// fomo.family link, DexScreener link, or `chain:address`.
+// fomo.family link, DexScreener link, `chain:address`, or a bare Solana mint address.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, Pressable, StyleSheet, ScrollView } from 'react-native';
 import { useFocusEffect } from 'expo-router';
@@ -152,7 +152,7 @@ function TradePanel({ me, setMe }) {
     const input = value !== undefined ? value : ref;
     const parsed = parseTokenRef(input);
     if (!parsed) {
-      setManualError('Paste a fomo.family token link, a DexScreener link, or chain:address.');
+      setManualError('Paste a fomo.family token link, a DexScreener link, chain:address, or a Solana mint address.');
       return;
     }
     setManualError('');
@@ -325,7 +325,7 @@ function TradePanel({ me, setMe }) {
               style={styles.input}
               autoCapitalize="none"
               autoCorrect={false}
-              placeholder="https://fomo.family/tokens/solana/…"
+              placeholder="Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB…"
               placeholderTextColor="#8a8c96"
               value={ref}
               onChangeText={setRef}
@@ -340,7 +340,7 @@ function TradePanel({ me, setMe }) {
               <Text style={{ ...styles.bannerText, color: C.red }}>{manualError}</Text>
             </View>
           )}
-          <Text style={styles.hint}>Paste a fomo.family token link, a DexScreener link, or chain:address.</Text>
+          <Text style={styles.hint}>Paste a fomo.family token link, a DexScreener link, chain:address, or a Solana mint address.</Text>
         </Box>
       )}
 

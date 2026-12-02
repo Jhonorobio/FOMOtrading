@@ -98,12 +98,15 @@ export function dayLabel(ts) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-// Accepts `chain:address`, fomo.family token URLs and DexScreener links.
+// Accepts `chain:address`, fomo.family token URLs, DexScreener links, or a bare Solana mint address.
 export function parseTokenRef(input) {
   const raw = String(input || '').trim();
   if (!raw) return null;
   let m = /^([a-z0-9]+)[:|]{1,2}(0x[a-fA-F0-9]{8,64}|[1-9A-HJ-NP-Za-km-z]{24,64})$/.exec(raw);
   if (m) return { chain: m[1].toLowerCase(), address: m[2] };
+  // Bare Solana mint address (base58, 32-44 chars) -> assume solana chain
+  m = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.exec(raw);
+  if (m) return { chain: 'solana', address: raw };
   try {
     const url = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
     m = /\/tokens\/([a-z0-9]+)\/(0x[a-fA-F0-9]{8,64}|[1-9A-HJ-NP-Za-km-z]{24,64})/.exec(url.pathname);
