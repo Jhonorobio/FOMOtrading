@@ -3,7 +3,7 @@
 // fomo.family link, DexScreener link, `chain:address`, or a bare Solana mint address.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, Pressable, StyleSheet, ScrollView } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useSearchParams } from 'expo-router';
 import { api, ApiError, getServerUrl } from '../../../lib/api';
 import { useSession } from '../../../lib/session';
 import { C } from '../../../lib/theme';
@@ -21,6 +21,16 @@ const FEE_RATE = 0.001;
 
 export default function TradeScreen() {
   const { me, meLoaded, setMe } = useSession();
+  const searchParams = useSearchParams();
+  const [lastRef, setLastRef] = useState('');
+
+  // Auto-load token from URL ref (e.g. from Tracker token card click)
+  useEffect(() => {
+    const ref = searchParams.get('ref');
+    if (ref && ref !== lastRef) {
+      setTimeout(() => setLastRef(ref), 0);
+    }
+  }, [searchParams, lastRef]);
 
   return (
     <Screen title="Trade">
@@ -28,7 +38,7 @@ export default function TradeScreen() {
         {meLoaded && me?.account == null && me.needsSetup ? (
           <SetupPanel />
         ) : (
-          <TradePanel me={me} setMe={setMe} />
+          <TradePanel me={me} setMe={setMe} loadRef={lastRef || undefined} />
         )}
       </ScrollView>
     </Screen>
@@ -111,7 +121,7 @@ function SetupPanel() {
 
 /* ---------------- main trade panel ---------------- */
 
-function TradePanel({ me, setMe }) {
+function TradePanel({ me, setMe, loadRef }) {
   const [side, setSide] = useState('BUY'); // BUY | SELL
   const signedIn = me?.account != null;
   const [ref, setRef] = useState(''); // manual input text
@@ -197,6 +207,13 @@ function TradePanel({ me, setMe }) {
       };
     }, [token, signedIn, setMe]),
   );
+
+  // Auto-load token from URL ref when it changes
+  useEffect(() => {
+    if (loadRef) {
+      setTimeout(() => loadManual(loadRef), 0);
+    }
+  }, [loadRef]);
 
   const posQty = position ? Number(position.quantity) : 0;
   const posValue = position ? Number(position.marketValue || posQty * Number(position.currentPrice || 0)) : 0;
