@@ -1,7 +1,7 @@
 // Tracker feed — shows monitored tokens from specific Telegram channels.
 // Mode: 'all' (all monitored) | 'filtered' (only those passing filters)
 import { useEffect, useState } from 'react';
-import { View, Text, Pressable, StyleSheet, ScrollView, ActivityIndicator, Linking } from 'react-native';
+import { View, Text, Pressable, StyleSheet, ScrollView, ActivityIndicator, Linking, Clipboard } from 'react-native';
 import { router } from 'expo-router';
 import { api } from '../lib/api';
 import { C } from '../lib/theme';
@@ -26,6 +26,7 @@ function formatTime(ts) {
 export default function TrackerFeed({ mode = 'all' }) {
   const [tokens, setTokens] = useState(null);
   const [error, setError] = useState('');
+  const [copyMsg, setCopyMsg] = useState(null); // { address, time }
 
   useEffect(() => {
     let alive = true;
@@ -60,6 +61,14 @@ export default function TrackerFeed({ mode = 'all' }) {
     try { await Linking.openURL(url); } catch {}
   };
 
+  const copyAddress = async (address) => {
+    try {
+      await Clipboard.setString(address);
+      setCopyMsg({ address, time: Date.now() });
+      setTimeout(() => setCopyMsg(null), 2000);
+    } catch {}
+  };
+
   const title = mode === 'filtered' ? 'Filtrados' : 'Todos los monitoreados';
 
   return (
@@ -67,6 +76,10 @@ export default function TrackerFeed({ mode = 'all' }) {
       <SectionHeader title={title} count={list.length} />
 
       {error ? <Notice kind="err" text={error} /> : null}
+
+      {copyMsg && (
+        <Notice kind="ok" text={`Copiado: ${copyMsg.address.slice(0, 6)}…${copyMsg.address.slice(-4)}`} />
+      )}
 
       {tokens == null && !error && (
         <View style={k.loading}>
@@ -139,6 +152,9 @@ export default function TrackerFeed({ mode = 'all' }) {
           <Pressable style={({ pressed }) => [k.linkBtn, pressed && k.pressed]} onPress={() => openOnFomo(t)}>
             <Text style={k.linkText}>↗</Text>
           </Pressable>
+          <Pressable style={({ pressed }) => [k.copyBtn, pressed && k.pressed]} onPress={() => copyAddress(t.address)}>
+            <Text style={k.linkText}>📋</Text>
+          </Pressable>
         </View>
       ))}
 
@@ -173,6 +189,7 @@ const k = StyleSheet.create({
   cardEntry: { color: C.text3, fontSize: 10, marginTop: 2 },
   cardChange: { fontSize: 10, marginTop: 2, fontWeight: '700', fontVariant: ['tabular-nums'] },
   linkBtn: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg3, marginTop: 2 },
+  copyBtn: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg3, marginTop: 2, marginLeft: 6 },
   linkText: { color: C.text2, fontSize: 14 },
   foot: { color: C.text3, fontSize: 11, textAlign: 'center', marginTop: 10 },
   pressed: { transform: [{ scale: 0.98 }], opacity: 0.9 },

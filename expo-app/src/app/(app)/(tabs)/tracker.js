@@ -14,11 +14,7 @@ export default function TrackerScreen() {
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState(null); // { kind, text }
 
-  useEffect(() => {
-    loadConfig();
-  }, []);
-
-  async function loadConfig() {
+  const loadConfig = async () => {
     try {
       const data = await api.trackerConfig();
       const c = data?.config ?? { calloutFomoMin: 2, calloutAxiomMin: 2, traderFomoMin: 1, traderAxiomMin: 1 };
@@ -31,7 +27,11 @@ export default function TrackerScreen() {
     } finally {
       setLoading(false);
     }
-  }
+  };
+
+  useEffect(() => {
+    (async () => await loadConfig())();
+  }, []);
 
   async function saveConfig() {
     setSaving(true);
@@ -85,7 +85,7 @@ export default function TrackerScreen() {
           <View style={styles.configSection}>
             <Box>
               <Text style={styles.sectionTitle}>Filtros del Tracker</Text>
-              <Text style={styles.sectionSub}>Estos valores se usan para decidir si un token pasa a "Filtrados"</Text>
+              <Text style={styles.sectionSub}>Estos valores se usan para decidir si un token pasa a &apos;Filtrados&apos;</Text>
 
               <View style={styles.inputRow}>
                 <Text style={styles.inputLabel}>Callouts FOMO mín:</Text>
