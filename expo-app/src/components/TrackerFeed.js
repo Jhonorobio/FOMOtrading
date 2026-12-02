@@ -6,6 +6,7 @@ import { router } from 'expo-router';
 import { api } from '../lib/api';
 import { C } from '../lib/theme';
 import { formatCompactUsd } from '../lib/format';
+import { setPendingRef } from '../lib/tokenRefStore';
 import { SectionHeader, Notice } from './ui';
 import Avatar from './Avatar';
 
@@ -53,7 +54,8 @@ export default function TrackerFeed({ mode = 'all' }) {
   const list = (tokens || []).slice().sort((a, b) => (b.detectedAt || 0) - (a.detectedAt || 0));
 
   const onTokenPress = (t) => {
-    router.push(`/index?ref=${encodeURIComponent(`solana:${t.address}`)}`);
+    setPendingRef(`solana:${t.address}`);
+    router.navigate('/index');
   };
 
   const openOnFomo = async (t) => {

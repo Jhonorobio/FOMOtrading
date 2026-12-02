@@ -3,10 +3,11 @@
 // fomo.family link, DexScreener link, `chain:address`, or a bare Solana mint address.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, Pressable, StyleSheet, ScrollView } from 'react-native';
-import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { api, ApiError, getServerUrl } from '../../../lib/api';
 import { useSession } from '../../../lib/session';
 import { C } from '../../../lib/theme';
+import { usePendingRef, clearPendingRef } from '../../../lib/tokenRefStore';
 import {
   formatUsd, formatPrice, formatCompactQty, formatSignedUsd, formatPct, formatCompactUsd,
   parseTokenRef, shortAddr, formatAge,
@@ -21,16 +22,6 @@ const FEE_RATE = 0.001;
 
 export default function TradeScreen() {
   const { me, meLoaded, setMe } = useSession();
-  const searchParams = useLocalSearchParams();
-  const [lastRef, setLastRef] = useState('');
-
-  // Auto-load token from URL ref (e.g. from Tracker token card click)
-  useEffect(() => {
-    const ref = searchParams.ref;
-    if (ref && ref !== lastRef) {
-      setTimeout(() => setLastRef(ref), 0);
-    }
-  }, [searchParams, lastRef]);
 
   return (
     <Screen title="Trade">
@@ -38,7 +29,7 @@ export default function TradeScreen() {
         {meLoaded && me?.account == null && me.needsSetup ? (
           <SetupPanel />
         ) : (
-          <TradePanel me={me} setMe={setMe} loadRef={lastRef || undefined} />
+          <TradePanel me={me} setMe={setMe} />
         )}
       </ScrollView>
     </Screen>
@@ -138,6 +129,17 @@ function TradePanel({ me, setMe, loadRef }) {
   const [presetDraft, setPresetDraft] = useState('');
   const [customPresets, setCustomPresets] = useState({ buy: null, sell: null });
   const addressInput = useRef(null);
+  const pendingRef = usePendingRef();
+  const lastPendingRef = useRef('');
+
+  // Auto-load token from global store (Tracker -> Trade click)
+  useEffect(() => {
+    if (pendingRef && pendingRef !== lastPendingRef.current) {
+      lastPendingRef.current = pendingRef;
+      loadManual(pendingRef);
+      clearPendingRef();
+    }
+  }, [pendingRef]);
 
 
 
@@ -159,8 +161,10 @@ function TradePanel({ me, setMe, loadRef }) {
   }, []);
 
   function loadManual(value) {
-    const input = value !== undefined ? value : ref;
+    const input = typeof value === 'string' ? value : ref;
+    console.log('[TRADE] loadManual called, input:', JSON.stringify(input), 'ref state:', ref);
     const parsed = parseTokenRef(input);
+    console.log('[TRADE] loadManual parsed:', parsed);
     if (!parsed) {
       setManualError('Paste a fomo.family token link, a DexScreener link, chain:address, or a Solana mint address.');
       return;
@@ -168,6 +172,7 @@ function TradePanel({ me, setMe, loadRef }) {
     setManualError('');
     setRef(input);
     setTokenRef(parsed);
+    console.log('[TRADE] loadManual token set, triggering fetch via useFocusEffect');
   }
 
   // poll asset state / quote
@@ -193,6 +198,7 @@ function TradePanel({ me, setMe, loadRef }) {
           }
         } catch (e) {
           if (!alive) return;
+          console.log('[TRADE] useFocusEffect fetch error:', e?.code, e?.status, e?.message);
           if (e instanceof ApiError && e.status === 0) setQuoteError('Paper server offline');
           else if ((e?.status === 502 && /MARKET_DATA/.test(e.code || '')) || e?.status === 502) setQuoteError('Market price unavailable');
           else setQuoteError(e?.code === 'ASSET_NOT_FOUND' ? 'No market found for this token' : e?.message || 'Market price unavailable');
@@ -201,6 +207,7 @@ function TradePanel({ me, setMe, loadRef }) {
         }
       };
       tick();
+      console.log('[TRADE] useFocusEffect tick, token:', token ? `${token.chain}:${token.address}` : null);
       return () => {
         alive = false;
         if (timer) clearTimeout(timer);
