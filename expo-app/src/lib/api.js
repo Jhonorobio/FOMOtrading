@@ -119,6 +119,8 @@ export const api = {
     const q = qs.toString();
     return request(`/api/tracker/filtered${q ? `?${q}` : ''}`, { anonymous: true });
   },
+  trackerConfig: () => request('/api/tracker/config'),
+  setTrackerConfig: (config) => request('/api/tracker/config', { method: 'PUT', body: config }),
 
   me: () => request('/api/me'),
   assetState: (chain, address) =>
