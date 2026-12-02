@@ -190,7 +190,7 @@ async function fetchAxiomCallouts(address) {
 /**
  * Fetch FOMO traders count from GMGN API (buyers > $500 in last 30s).
  */
-async function fetchFomoTraders(address) {
+export async function fetchFomoTraders(address) {
   try {
     const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_fomo&min_amount_usd=500&limit=100`;
@@ -230,7 +230,7 @@ async function fetchFomoTraders(address) {
  * Fetch KOL (Key Opinion Leader) count from GMGN API.
  * Returns { count } or null on failure.
  */
-async function fetchKolTraders(address) {
+export async function fetchKolTraders(address) {
   try {
     const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=kol&limit=100`;
@@ -312,7 +312,7 @@ async function fetchCommunityCallouts(address) {
  * Fetch PUMP traders count from GMGN API (buyers > $500 on PumpFun in last 30s).
  * Returns { count } or null on failure.
  */
-async function fetchPumpTraders(address) {
+export async function fetchPumpTraders(address) {
   try {
     const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_pumpfun&min_amount_usd=500&limit=100`;
@@ -352,7 +352,7 @@ async function fetchPumpTraders(address) {
  * Fetch Axiom traders count from GMGN API (buyers > $500 on Axiom in last 30s).
  * Returns { count } or null on failure.
  */
-async function fetchAxiomTraders(address) {
+export async function fetchAxiomTraders(address) {
   try {
     const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_axiom&min_amount_usd=500&limit=100`;
