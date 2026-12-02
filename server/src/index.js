@@ -17,6 +17,7 @@ import {
 import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, invalidateAccessToken } from './market-data.js';
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
+import { JsonStore } from './json-store.js';
 import { startTelegramClient, fetchCallouts, fetchFomoTraders, fetchKolTraders, fetchPumpTraders, fetchAxiomTraders } from './services/telegram-client.js';
 import { sendTelegramMessage, formatMarketCap } from './telegram.js';
 import {
@@ -49,6 +50,24 @@ const TELEGRAM_NOTIFY_TTL_HOURS = (() => {
   if (!Number.isFinite(n) || n <= 0) return 168;
   return n;
 })();
+
+// Tracker filter config — stored in server/data/tracker_config.json
+const trackerConfigStore = new JsonStore('tracker_config');
+const DEFAULT_TRACKER_CONFIG = {
+  calloutFomoMin: 2,
+  calloutAxiomMin: 2,
+  traderFomoMin: 1,
+  traderAxiomMin: 1,
+};
+function getTrackerConfig() {
+  const stored = trackerConfigStore.get('global') ?? {};
+  return {
+    calloutFomoMin: Number.isFinite(Number(stored.calloutFomoMin)) ? Number(stored.calloutFomoMin) : DEFAULT_TRACKER_CONFIG.calloutFomoMin,
+    calloutAxiomMin: Number.isFinite(Number(stored.calloutAxiomMin)) ? Number(stored.calloutAxiomMin) : DEFAULT_TRACKER_CONFIG.calloutAxiomMin,
+    traderFomoMin: Number.isFinite(Number(stored.traderFomoMin)) ? Number(stored.traderFomoMin) : DEFAULT_TRACKER_CONFIG.traderFomoMin,
+    traderAxiomMin: Number.isFinite(Number(stored.traderAxiomMin)) ? Number(stored.traderAxiomMin) : DEFAULT_TRACKER_CONFIG.traderAxiomMin,
+  };
+}
 
 const app = express();
 app.use(cors());
@@ -153,6 +172,28 @@ app.post('/api/photon-grads/proxy-test', requireSession, async (req, res) => {
 });
 
 /* ---------------- Telegram client (capture messages from channels) ---------------- */
+
+/* ---------------- Tracker filter config ---------------- */
+
+app.get('/api/tracker/config', (_req, res) => {
+  res.json({ ok: true, config: getTrackerConfig() });
+});
+
+app.put('/api/tracker/config', requireSession, async (req, res, next) => {
+  try {
+    const { calloutFomoMin, calloutAxiomMin, traderFomoMin, traderAxiomMin } = req.body ?? {};
+    const stored = trackerConfigStore.get('global') ?? {};
+    const nextConfig = { ...stored };
+    if (Number.isFinite(Number(calloutFomoMin))) nextConfig.calloutFomoMin = Number(calloutFomoMin);
+    if (Number.isFinite(Number(calloutAxiomMin))) nextConfig.calloutAxiomMin = Number(calloutAxiomMin);
+    if (Number.isFinite(Number(traderFomoMin))) nextConfig.traderFomoMin = Number(traderFomoMin);
+    if (Number.isFinite(Number(traderAxiomMin))) nextConfig.traderAxiomMin = Number(traderAxiomMin);
+    trackerConfigStore.set('global', nextConfig);
+    res.json({ ok: true, config: getTrackerConfig() });
+  } catch (err) {
+    next(err);
+  }
+});
 
 /* ---------------- Tracker (monitored channels) ---------------- */
 const TRACKED_CHANNELS = ['2270552242', '2589360530'];
@@ -330,9 +371,10 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
           ageMinutes = Math.round((Date.now() - createdMs) / 60000);
         }
       }
-      // Filter: age <= 300 min (5h) AND (callouts FOMO >= 2 AND Axiom >= 2 AND traders FOMO >= 1 AND Axiom >= 1)
+      // Filter: age <= 300 min (5h) AND (callouts FOMO >= cfg.calloutFomoMin AND Axiom >= cfg.calloutAxiomMin AND traders FOMO >= cfg.traderFomoMin AND Axiom >= cfg.traderAxiomMin)
+      const cfg = getTrackerConfig();
       if (ageMinutes != null && ageMinutes > 300) return null;
-      if ((t.calloutFomo || 0) < 2 || (t.calloutAxiom || 0) < 2 || (t.fomoTraders || 0) < 1 || (t.axiomTraders || 0) < 1) return null;
+      if ((t.calloutFomo || 0) < cfg.calloutFomoMin || (t.calloutAxiom || 0) < cfg.calloutAxiomMin || (t.fomoTraders || 0) < cfg.traderFomoMin || (t.axiomTraders || 0) < cfg.traderAxiomMin) return null;
 
       // Fetch GMGN traders counts (FOMO, KOL, Pump, Axiom) in parallel
       let fomoTraders = t.fomoTraders || 0;
@@ -715,7 +757,7 @@ async function main() {
   startPhotonGradsPoller();
 
   // Tracker background job: check tracked tokens for filter criteria every 10s
-  // When a token passes filters (age <= 120min, MC >= $5k, callouts FOMO>=2 AND Axiom>=2, traders FOMO>=1 AND Axiom>=1),
+  // When a token passes filters (age <= 120min, MC >= $5k, callouts FOMO>=cfg.calloutFomoMin AND Axiom>=cfg.calloutAxiomMin, traders FOMO>=cfg.traderFomoMin AND Axiom>=cfg.traderAxiomMin),
   // mark it as filtered and send a Telegram notification.
   const TRACKED_CHANNELS = ['2270552242', '2589360530'];
   async function trackerBackgroundJob() {
@@ -761,11 +803,12 @@ async function main() {
         }
 
         // Check if token passes filters (age <= 120min, callouts + traders)
+        const cfg = getTrackerConfig();
         if (ageMinutes != null && ageMinutes <= 120) {
           // Re-fetch callouts if needed
           let calloutFomo = t.calloutFomo || 0;
           let calloutAxiom = t.calloutAxiom || 0;
-          if (calloutFomo < 2 || calloutAxiom < 2) {
+          if (calloutFomo < cfg.calloutFomoMin || calloutAxiom < cfg.calloutAxiomMin) {
             try {
               const counts = await fetchCallouts(t.address);
               if (counts) {
@@ -783,7 +826,7 @@ async function main() {
           let kolTraders = t.kolTraders || 0;
           let pumpTraders = t.pumpTraders || 0;
           let axiomTraders = t.axiomTraders || 0;
-          if (fomoTraders < 1 || kolTraders < 1 || pumpTraders < 1 || axiomTraders < 1) {
+          if (fomoTraders < cfg.traderFomoMin || kolTraders < 1 || pumpTraders < 1 || axiomTraders < cfg.traderAxiomMin) {
             try {
               const [fomoRes, kolRes, pumpRes, axiomRes] = await Promise.all([
                 fetchFomoTraders(t.address),
@@ -812,8 +855,8 @@ async function main() {
             }
           }
 
-          // Filter: callouts FOMO >= 2 AND Axiom >= 2 AND traders FOMO >= 1 AND Axiom >= 1
-          if (calloutFomo >= 2 && calloutAxiom >= 2 && fomoTraders >= 1 && axiomTraders >= 1) {
+          // Filter: callouts FOMO >= cfg.calloutFomoMin AND Axiom >= cfg.calloutAxiomMin AND traders FOMO >= cfg.traderFomoMin AND Axiom >= cfg.traderAxiomMin
+          if (calloutFomo >= cfg.calloutFomoMin && calloutAxiom >= cfg.calloutAxiomMin && fomoTraders >= cfg.traderFomoMin && axiomTraders >= cfg.traderAxiomMin) {
             // Mark as filtered
             markTokenFiltered(t.address);
             console.log(`[tracker-bg] Token filtered: ${t.symbol || t.address.slice(0, 8)} (Callouts F:${calloutFomo} A:${calloutAxiom}, Traders F:${fomoTraders} A:${axiomTraders}, KOL:${kolTraders} Pump:${pumpTraders})`);
