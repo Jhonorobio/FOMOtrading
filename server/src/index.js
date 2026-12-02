@@ -330,9 +330,9 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
           ageMinutes = Math.round((Date.now() - createdMs) / 60000);
         }
       }
-      // Filter: age <= 300 min (5h) AND (fomoTraders >= 1 AND axiomTraders >= 1)
+      // Filter: age <= 300 min (5h) AND (callouts FOMO >= 2 AND Axiom >= 2 AND traders FOMO >= 1 AND Axiom >= 1)
       if (ageMinutes != null && ageMinutes > 300) return null;
-      if ((t.fomoTraders || 0) < 1 || (t.axiomTraders || 0) < 1) return null;
+      if ((t.calloutFomo || 0) < 2 || (t.calloutAxiom || 0) < 2 || (t.fomoTraders || 0) < 1 || (t.axiomTraders || 0) < 1) return null;
 
       // Fetch GMGN traders counts (FOMO, KOL, Pump, Axiom) in parallel
       let fomoTraders = t.fomoTraders || 0;
@@ -403,7 +403,7 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
           (t.name ? `Name: ${t.name}\n` : '') +
           `Address: <code>${t.address}</code>\n` +
           `MK: ${formatMarketCap(t.marketCapUsd)} | Age: ${t.ageMinutes != null ? t.ageMinutes + 'm' : 'â€”'}\n` +
-          `FOMO: ${t.fomoTraders || 0} | Axiom: ${t.axiomTraders || 0} | KOL: ${t.kolTraders || 0} | Pump: ${t.pumpTraders || 0}\n` +
+          `Callouts: F${t.calloutFomo || 0} A${t.calloutAxiom || 0} | Traders: F${t.fomoTraders || 0} A${t.axiomTraders || 0} KOL${t.kolTraders || 0} Pump${t.pumpTraders || 0}\n` +
           `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
           `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
           `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
@@ -715,7 +715,7 @@ async function main() {
   startPhotonGradsPoller();
 
   // Tracker background job: check tracked tokens for filter criteria every 10s
-  // When a token passes filters (age <= 120min, MC >= $5k, FOMO >= 2 AND Axiom >= 2),
+  // When a token passes filters (age <= 120min, MC >= $5k, callouts FOMO>=2 AND Axiom>=2, traders FOMO>=1 AND Axiom>=1),
   // mark it as filtered and send a Telegram notification.
   const TRACKED_CHANNELS = ['2270552242', '2589360530'];
   async function trackerBackgroundJob() {
@@ -760,8 +760,24 @@ async function main() {
           continue;
         }
 
-        // Check if token passes filters (age <= 120min, FOMO trade >= 1 AND Axiom trade >= 1)
+        // Check if token passes filters (age <= 120min, callouts + traders)
         if (ageMinutes != null && ageMinutes <= 120) {
+          // Re-fetch callouts if needed
+          let calloutFomo = t.calloutFomo || 0;
+          let calloutAxiom = t.calloutAxiom || 0;
+          if (calloutFomo < 2 || calloutAxiom < 2) {
+            try {
+              const counts = await fetchCallouts(t.address);
+              if (counts) {
+                updateDetectedTokenCallouts(t.address, counts);
+                calloutFomo = counts.fomo || 0;
+                calloutAxiom = counts.axiom || 0;
+              }
+            } catch (err) {
+              console.error('[tracker-bg] callout fetch failed:', err.message);
+            }
+          }
+
           // Fetch GMGN traders counts (FOMO, KOL, Pump, Axiom) in parallel
           let fomoTraders = t.fomoTraders || 0;
           let kolTraders = t.kolTraders || 0;
@@ -796,10 +812,11 @@ async function main() {
             }
           }
 
-          if (fomoTraders >= 1 && axiomTraders >= 1) {
+          // Filter: callouts FOMO >= 2 AND Axiom >= 2 AND traders FOMO >= 1 AND Axiom >= 1
+          if (calloutFomo >= 2 && calloutAxiom >= 2 && fomoTraders >= 1 && axiomTraders >= 1) {
             // Mark as filtered
             markTokenFiltered(t.address);
-            console.log(`[tracker-bg] Token filtered: ${t.symbol || t.address.slice(0, 8)} (FOMO: ${fomoTraders}, Axiom: ${axiomTraders}, KOL: ${kolTraders}, Pump: ${pumpTraders})`);
+            console.log(`[tracker-bg] Token filtered: ${t.symbol || t.address.slice(0, 8)} (Callouts F:${calloutFomo} A:${calloutAxiom}, Traders F:${fomoTraders} A:${axiomTraders}, KOL:${kolTraders} Pump:${pumpTraders})`);
 
             // Send Telegram notification (dedup 24h)
             if (!isTrackerTokenNotified(t.address)) {
@@ -808,7 +825,7 @@ async function main() {
                 (t.name ? `Name: ${t.name}\n` : '') +
                 `Address: <code>${t.address}</code>\n` +
                 `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Vol24h: ${formatMarketCap(q?.volume24hUsd ?? t.volume24hUsd)} | Age: ${ageMinutes}m\n` +
-                `FOMO: ${fomoTraders} | Axiom: ${axiomTraders} | KOL: ${kolTraders} | Pump: ${pumpTraders}\n` +
+                `Callouts: F${calloutFomo} A${calloutAxiom} | Traders: F${fomoTraders} A${axiomTraders} KOL${kolTraders} Pump${pumpTraders}\n` +
                 `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
                 `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
                 `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
