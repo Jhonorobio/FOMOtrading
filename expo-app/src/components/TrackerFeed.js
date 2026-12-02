@@ -53,7 +53,7 @@ export default function TrackerFeed({ mode = 'all' }) {
   const list = (tokens || []).slice().sort((a, b) => (b.detectedAt || 0) - (a.detectedAt || 0));
 
   const onTokenPress = (t) => {
-    router.push(`/(app)/(tabs)/index?ref=${encodeURIComponent(`solana:${t.address}`)}`);
+    router.push(`/index?ref=${encodeURIComponent(`solana:${t.address}`)}`);
   };
 
   const openOnFomo = async (t) => {
