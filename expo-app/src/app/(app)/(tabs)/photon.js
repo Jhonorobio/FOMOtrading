@@ -8,10 +8,10 @@ import { api } from '../../../lib/api';
 import { C } from '../../../lib/theme';
 
 const FIELDS = [
-  { key: 'mktCap', label: 'Market cap mín (miles $)', placeholder: '30' },
-  { key: 'holders', label: 'Holders mín', placeholder: '10' },
-  { key: 'tpHolders', label: 'TP holders mín', placeholder: '60' },
-  { key: 'bundlePct', label: 'Bundle % mín', placeholder: '10' },
+  { key: 'mktCap', label: 'Market cap mín (miles $)', placeholder: '' },
+  { key: 'holders', label: 'Holders mín', placeholder: '' },
+  { key: 'tpHolders', label: 'TP holders mín', placeholder: '' },
+  { key: 'bundlePct', label: 'Bundle % mín', placeholder: '' },
   { key: 'buys', label: 'Compras mín', placeholder: '' },
   { key: 'age', label: 'Edad mín (min)', placeholder: '' },
   { key: 'freshPct', label: 'Fresh % mín', placeholder: '' },
