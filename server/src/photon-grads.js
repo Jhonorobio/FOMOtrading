@@ -18,7 +18,7 @@ import initCycleTLS from 'cycletls';
 import { JsonStore } from './json-store.js';
 import { getActiveProxyUrl, proxyStatus } from './http-client.js';
 import { sendTelegramMessage, graduateMessage, formatMarketCap } from './telegram.js';
-import { fetchFomoTraders, fetchAxiomTraders } from './services/telegram-client.js';
+import { fetchFomoTraders, fetchAxiomTraders, fetchPumpTraders } from './services/telegram-client.js';
 
 const SEARCH_URL = process.env.PHOTON_SEARCH_URL || 'https://photon-sol.tinyastro.io/api/memescope/search';
 const DEFAULT_TA =
@@ -556,15 +556,17 @@ async function checkPhotonTraders() {
     if (wasTraderNotified(address)) continue;
 
     try {
-      const [fomoRes, axiomRes] = await Promise.all([
+      const [fomoRes, axiomRes, pumpRes] = await Promise.all([
         fetchFomoTraders(address),
         fetchAxiomTraders(address),
+        fetchPumpTraders(address),
       ]);
       const fomoTraders = fomoRes?.count || 0;
       const axiomTraders = axiomRes?.count || 0;
+      const pumpTraders = pumpRes?.count || 0;
 
-      // Passes if: Axiom >= 2 OR FOMO >= 2
-      const passes = (axiomTraders >= 2) || (fomoTraders >= 2);
+      // Passes if: Axiom >= 2 OR FOMO >= 2 OR (Axiom >= 1 AND Pump >= 2) OR (FOMO >= 1 AND Pump >= 2)
+      const passes = (axiomTraders >= 2) || (fomoTraders >= 2) || (axiomTraders >= 1 && pumpTraders >= 2) || (fomoTraders >= 1 && pumpTraders >= 2);
 
       if (passes) {
         markTraderNotified(address);
@@ -574,7 +576,7 @@ async function checkPhotonTraders() {
           (t.name ? `Name: ${t.name}\n` : '') +
           `Address: <code>${address}</code>\n` +
           `MC: ${formatMarketCap(t.marketCap || 0)} | Holders: ${t.holders || 0}\n` +
-          `Traders: FOMO ${fomoTraders} | Axiom ${axiomTraders}\n` +
+          `Traders: FOMO ${fomoTraders} | Axiom ${axiomTraders} | Pump ${pumpTraders}\n` +
           `Graduated: ${minsGraduated != null ? minsGraduated + 'm ago' : 'unknown'}\n` +
           `<a href="https://photon-sol.tinyastro.io/en/lp/${address}">PHOTON</a> | ` +
           `<a href="https://gmgn.ai/sol/token/${address}">GMGN</a> | ` +
