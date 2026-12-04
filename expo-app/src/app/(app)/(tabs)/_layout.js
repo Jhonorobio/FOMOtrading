@@ -37,6 +37,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="history" options={{ title: 'History' }} />
       <Tabs.Screen name="tracker" options={{ title: 'Tracker' }} />
       <Tabs.Screen name="photon" options={{ title: 'Photon Grads' }} />
+      <Tabs.Screen name="photon-config" options={{ title: 'Photon Config' }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
     </Tabs>
   );

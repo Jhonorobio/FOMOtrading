@@ -1,7 +1,8 @@
 // Photon Graduados tab — shows tokens graduated from Photon memescope col3.
 import { useState, useEffect } from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, Pressable, Text, StyleSheet } from 'react-native';
 import { Screen, Notice } from '../../../components/ui';
+import { router } from 'expo-router';
 import PhotonFeed from '../../../components/PhotonFeed';
 import { api } from '../../../lib/api';
 
@@ -31,7 +32,11 @@ export default function PhotonScreen() {
   const enabled = config?.enabled ?? false;
 
   return (
-    <Screen title="Photon Grads">
+    <Screen title="Photon Grads" right={
+      <Pressable style={styles.rightBtn} onPress={() => router.push('/(app)/(tabs)/photon-config')}>
+        <Text style={styles.rightText}>Config</Text>
+      </Pressable>
+    }>
       <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
         {!loading && !enabled && (
           <Notice kind="err" text="Photon Graduados está desactivado en el servidor." />
@@ -42,3 +47,8 @@ export default function PhotonScreen() {
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  rightBtn: { paddingHorizontal: 12, paddingVertical: 6 },
+  rightText: { fontSize: 13, color: '#0b0918', fontWeight: '600' },
+});

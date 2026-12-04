@@ -122,6 +122,7 @@ export const api = {
   trackerConfig: () => request('/api/tracker/config'),
   setTrackerConfig: (config) => request('/api/tracker/config', { method: 'PUT', body: config }),
   photonGrads: () => request('/api/photon-grads', { anonymous: true }),
+  setPhotonGradsConfig: (config) => request('/api/photon-grads/config', { method: 'PUT', body: config }),
 
   me: () => request('/api/me'),
   assetState: (chain, address) =>
