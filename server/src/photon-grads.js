@@ -17,7 +17,8 @@
 import initCycleTLS from 'cycletls';
 import { JsonStore } from './json-store.js';
 import { getActiveProxyUrl, proxyStatus } from './http-client.js';
-import { sendTelegramMessage, graduateMessage } from './telegram.js';
+import { sendTelegramMessage, graduateMessage, formatMarketCap } from './telegram.js';
+import { fetchFomoTraders, fetchAxiomTraders } from './services/telegram-client.js';
 
 const SEARCH_URL = process.env.PHOTON_SEARCH_URL || 'https://photon-sol.tinyastro.io/api/memescope/search';
 const DEFAULT_TA =
@@ -68,6 +69,7 @@ export const FIELD_LABELS = {
 
 const configStore = new JsonStore('photon_grads_config');
 const notifiedStore = new JsonStore('photon_grads_notified');
+const traderNotifierStore = new JsonStore('photon_grads_trader_notified');
 
 /* ---------------- filters (sanitize + build query) ---------------- *//** Only the known fields, only digit-strings (min/max) with at least one side. */
 export function sanitizeColumnFilters(raw) {
@@ -526,7 +528,60 @@ export function startPhotonGradsPoller() {
   if (poller) return;
   poller = setInterval(pollTick, TICK_MS);
   void gradsTick();
+
+  // Trader notifier job: check FOMO/Axiom traders every 5s
+  setInterval(checkPhotonTraders, 5000);
+  void checkPhotonTraders();
+
   console.log('[photon-grads] poller started (col3 Graduated, 1.3s tick, flexible gate)');
+  console.log('[photon-grads] trader notifier started (5s tick)');
+}
+
+/* ---------------- Photon trader notifier (FOMO / Axiom) ---------------- */
+
+function wasTraderNotified(address) {
+  return Boolean(traderNotifierStore.get(address));
+}
+
+function markTraderNotified(address) {
+  traderNotifierStore.set(address, { at: Date.now() });
+}
+
+async function checkPhotonTraders() {
+  const config = getPhotonGradsConfig();
+  if (config.enabled === false) return;
+
+  for (const [address, t] of tracked.entries()) {
+    if (!t.visible) continue;
+    if (wasTraderNotified(address)) continue;
+
+    try {
+      const [fomoRes, axiomRes] = await Promise.all([
+        fetchFomoTraders(address),
+        fetchAxiomTraders(address),
+      ]);
+      const fomoTraders = fomoRes?.count || 0;
+      const axiomTraders = axiomRes?.count || 0;
+
+      // Passes if: Axiom >= 2 OR FOMO >= 1 OR (Axiom >= 1 AND FOMO >= 1)
+      const passes = (axiomTraders >= 2) || (fomoTraders >= 1) || (axiomTraders >= 1 && fomoTraders >= 1);
+
+      if (passes) {
+        markTraderNotified(address);
+        const msg = `🚀 <b>Photon Graduado con traders</b>\n` +
+          `Symbol: ${t.symbol || address.slice(0, 8)}\n` +
+          (t.name ? `Name: ${t.name}\n` : '') +
+          `Address: <code>${address}</code>\n` +
+          `MC: ${formatMarketCap(t.marketCap || 0)} | Holders: ${t.holders || 0}\n` +
+          `Traders: FOMO ${fomoTraders} | Axiom ${axiomTraders}\n` +
+          `<a href="https://photon-sol.tinyastro.io/en/lp/${address}">PHOTON</a> | ` +
+          `<a href="https://fomo.family/tokens/solana/${address}">FOMO</a>`;
+        await sendTelegramMessage(msg).catch(() => {});
+      }
+    } catch (err) {
+      console.error('[photon-traders] check failed for', address.slice(0, 8), err.message);
+    }
+  }
 }
 
 /* ---------------- diagnostics + proxy test ---------------- */
