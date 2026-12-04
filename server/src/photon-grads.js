@@ -563,8 +563,8 @@ async function checkPhotonTraders() {
       const fomoTraders = fomoRes?.count || 0;
       const axiomTraders = axiomRes?.count || 0;
 
-      // Passes if: Axiom >= 2 OR FOMO >= 1 OR (Axiom >= 1 AND FOMO >= 1)
-      const passes = (axiomTraders >= 2) || (fomoTraders >= 1) || (axiomTraders >= 1 && fomoTraders >= 1);
+      // Passes if: Axiom >= 2 OR FOMO >= 2
+      const passes = (axiomTraders >= 2) || (fomoTraders >= 2);
 
       if (passes) {
         markTraderNotified(address);
