@@ -1,8 +1,8 @@
 // Photon Graduados tab — shows tokens graduated from Photon memescope col3,
-// with inline filter config (no separate page).
+// with inline filter config (same pattern as Tracker).
 import { useState, useEffect } from 'react';
-import { ScrollView, Pressable, Text, TextInput, StyleSheet, View } from 'react-native';
-import { Screen, Box, Notice } from '../../../components/ui';
+import { View, Text, TextInput, Pressable, StyleSheet, ScrollView } from 'react-native';
+import { Screen, Seg, Box, Notice } from '../../../components/ui';
 import PhotonFeed from '../../../components/PhotonFeed';
 import { api } from '../../../lib/api';
 import { C } from '../../../lib/theme';
@@ -20,40 +20,34 @@ const FIELDS = [
 ];
 
 export default function PhotonScreen() {
-  const [config, setConfig] = useState(null);
+  const [tab, setTab] = useState('feed');
   const [draft, setDraft] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState(null);
-  const [editing, setEditing] = useState(false);
+  const [msg, setMsg] = useState(null); // { kind, text }
+
+  const loadConfig = async () => {
+    try {
+      const data = await api.photonGrads();
+      const filters = data?.status?.filters?.col3 ?? {};
+      const d = {};
+      for (const f of FIELDS) {
+        const v = filters[f.key];
+        d[f.key] = { min: v?.min ?? '', max: v?.max ?? '' };
+      }
+      setDraft(d);
+    } catch (err) {
+      console.error('[photon] load config failed:', err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    let alive = true;
-    const tick = async () => {
-      try {
-        const data = await api.photonGrads();
-        if (!alive) return;
-        setConfig(data);
-        const filters = data?.status?.filters?.col3 ?? {};
-        const d = {};
-        for (const f of FIELDS) {
-          const v = filters[f.key];
-          d[f.key] = { min: v?.min ?? '', max: v?.max ?? '' };
-        }
-        setDraft(d);
-      } catch (err) {
-        console.error('[photon] load failed:', err.message);
-      } finally {
-        if (alive) setLoading(false);
-      }
-    };
-    tick();
-    return () => { alive = false; };
+    (async () => await loadConfig())();
   }, []);
 
-  const enabled = config?.enabled ?? false;
-
-  const saveFilters = async () => {
+  async function saveConfig() {
     setSaving(true);
     try {
       const filters = {};
@@ -64,60 +58,62 @@ export default function PhotonScreen() {
         if (max !== '') pair.max = max;
         if (pair.min || pair.max) filters[f.key] = pair;
       }
-      const data = await api.setPhotonGradsConfig({ filters: { col3: filters } });
+      await api.setPhotonGradsConfig({ filters: { col3: filters } });
       setMsg({ kind: 'ok', text: 'Filtros guardados' });
-      setEditing(false);
       setTimeout(() => setMsg(null), 3000);
-      return data;
     } catch (err) {
-      setMsg({ kind: 'err', text: err?.message || 'Error guardando filtros' });
+      setMsg({ kind: 'err', text: err?.message || 'Error guardando' });
       setTimeout(() => setMsg(null), 4000);
     } finally {
       setSaving(false);
     }
-  };
+  }
 
   return (
     <Screen title="Photon Grads">
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        {loading ? (
-          <View style={styles.loading}>
-            <Text style={styles.loadingText}>Cargando…</Text>
-          </View>
-        ) : (
-          <>
-            {msg && <Notice kind={msg.kind} text={msg.text} />}
+        <View style={styles.tabBar}>
+          <Seg
+            options={[
+              { value: 'feed', label: 'Feed' },
+              { value: 'config', label: 'Config' },
+            ]}
+            value={tab}
+            onChange={setTab}
+          />
+        </View>
 
-            {!enabled && (
-              <Notice kind="err" text="Photon Graduados está desactivado en el servidor." />
-            )}
+        {msg && <Notice kind={msg.kind} text={msg.text} />}
 
-            {/* Inline filter config — toggleable */}
-            <View style={styles.cfgHeader} onPress={() => setEditing((v) => !v)}>
-              <Text style={styles.cfgTitle}>
-                {editing ? '▼ ' : '▲ '}Filtros de Photon Graduados (col3)
-              </Text>
-              <Text style={styles.cfgHint}>
-                Se envían al servidor al consultar Photon memescope · {editing ? 'Ocultar' : 'Configurar'}
-              </Text>
-            </View>
+        {tab === 'feed' && <PhotonFeed />}
 
-            {editing && (
-              <Box pad={false} style={styles.cfgBox}>
+        {tab === 'config' && (
+          <View style={styles.configSection}>
+            {loading ? (
+              <View style={styles.loading}>
+                <Text style={styles.loadingText}>Cargando configuración…</Text>
+              </View>
+            ) : (
+              <Box>
+                <Text style={styles.sectionTitle}>Filtros de Photon Graduados (col3)</Text>
+                <Text style={styles.sectionSub}>
+                  Estos valores se envían al servidor y se usan al consultar Photon memescope.
+                </Text>
+
                 {FIELDS.map((f) => (
-                  <View key={f.key} style={styles.cfgRow}>
-                    <Text style={styles.cfgLabel}>{f.label}</Text>
-                    <View style={styles.cfgInputs}>
+                  <View key={f.key} style={styles.inputRow}>
+                    <Text style={styles.inputLabel}>{f.label}</Text>
+                    <View style={styles.inputs}>
                       <TextInput
-                        style={styles.cfgInput}
+                        style={styles.input}
                         value={draft[f.key]?.min ?? ''}
                         onChangeText={(t) => setDraft({ ...draft, [f.key]: { ...draft[f.key], min: t.replace(/[^0-9.]/g, '') } })}
                         keyboardType="numeric"
                         placeholder={f.placeholder}
                       />
-                      <Text style={styles.cfgTo}>a</Text>
+                      <Text style={styles.toText}>a</Text>
                       <TextInput
-                        style={styles.cfgInput}
+                        style={styles.input}
                         value={draft[f.key]?.max ?? ''}
                         onChangeText={(t) => setDraft({ ...draft, [f.key]: { ...draft[f.key], max: t.replace(/[^0-9.]/g, '') } })}
                         keyboardType="numeric"
@@ -126,18 +122,17 @@ export default function PhotonScreen() {
                     </View>
                   </View>
                 ))}
+
                 <Pressable
                   style={[{ backgroundColor: C.paper }, saving && { opacity: 0.6 }]}
-                  onPress={saveFilters}
+                  onPress={saveConfig}
                   disabled={saving}
                 >
-                  <Text style={styles.cfgSave}>{saving ? 'Guardando…' : 'Guardar filtros'}</Text>
+                  <Text style={styles.saveText}>{saving ? 'Guardando…' : 'Guardar filtros'}</Text>
                 </Pressable>
               </Box>
             )}
-
-            <PhotonFeed />
-          </>
+          </View>
         )}
       </ScrollView>
     </Screen>
@@ -146,16 +141,16 @@ export default function PhotonScreen() {
 
 const styles = StyleSheet.create({
   scroll: { paddingHorizontal: 12, paddingBottom: 24 },
+  tabBar: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 },
+  configSection: { paddingHorizontal: 12, paddingTop: 8 },
+  sectionTitle: { fontSize: 16, fontWeight: '700', color: '#0b0918', marginBottom: 4 },
+  sectionSub: { fontSize: 12, color: '#6b7280', marginBottom: 12 },
   loading: { padding: 22, alignItems: 'center' },
   loadingText: { color: C.text2, fontSize: 14 },
-  cfgHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8, marginBottom: 8 },
-  cfgTitle: { fontSize: 15, fontWeight: '700', color: '#0b0918' },
-  cfgHint: { fontSize: 11, color: C.text3, marginTop: 2 },
-  cfgBox: { backgroundColor: C.bg2, borderRadius: 10, borderWidth: 1, borderColor: C.line, padding: 12, marginBottom: 16 },
-  cfgRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingHorizontal: 4 },
-  cfgLabel: { fontSize: 13, color: '#374151', flex: 2, marginRight: 8 },
-  cfgInputs: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 3 },
-  cfgInput: { flex: 1, height: 40, borderColor: '#d1d5db', borderWidth: 1, borderRadius: 6, paddingHorizontal: 10, color: '#0b0918' },
-  cfgTo: { fontSize: 13, color: C.text3, width: 16, textAlign: 'center' },
-  cfgSave: { color: '#0b0918', fontWeight: '700', textAlign: 'center', fontSize: 15 },
+  inputRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingHorizontal: 4 },
+  inputLabel: { fontSize: 13, color: '#374151', flex: 2, marginRight: 8 },
+  inputs: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 3 },
+  input: { flex: 1, height: 40, borderColor: '#d1d5db', borderWidth: 1, borderRadius: 6, paddingHorizontal: 10, color: '#0b0918' },
+  toText: { fontSize: 13, color: C.text3, width: 16, textAlign: 'center' },
+  saveText: { color: '#0b0918', fontWeight: '700', textAlign: 'center', fontSize: 15 },
 });
