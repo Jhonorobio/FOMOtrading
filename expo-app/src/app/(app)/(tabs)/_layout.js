@@ -13,6 +13,7 @@ const TAB_ICONS = {
   history: ['time', 'time-outline'],
   tracker: ['analytics', 'analytics-outline'],
   photon: ['trending-up', 'trending-up-outline'],
+  pulse: ['refresh', 'refresh-outline'],
   settings: ['settings', 'settings-outline'],
 };
 
@@ -37,6 +38,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="history" options={{ title: 'History' }} />
       <Tabs.Screen name="tracker" options={{ title: 'Tracker' }} />
       <Tabs.Screen name="photon" options={{ title: 'Photon Grads' }} />
+      <Tabs.Screen name="pulse" options={{ title: 'Pulse' }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
     </Tabs>
   );
