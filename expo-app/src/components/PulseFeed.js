@@ -34,7 +34,9 @@ export default function PulseFeed() {
       try {
         const d = await api.pulseMigrated();
         if (!alive) return;
-        setTokens(d.states ?? []);
+        // Filter: only tokens with LP burned
+        const filtered = (d.states ?? []).filter((t) => t.lp_burned === true);
+        setTokens(filtered);
         setError('');
       } catch (e) {
         if (alive) setError(e?.message || 'No se pudo cargar Pulse');
@@ -69,7 +71,7 @@ export default function PulseFeed() {
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={k.scroll}>
-      <SectionHeader title="Pulse Migrated" count={list.length} />
+      <SectionHeader title="Pulse Migrated (LP burned)" count={list.length} />
 
       {error ? <Notice kind="err" text={error} /> : null}
 
@@ -81,8 +83,10 @@ export default function PulseFeed() {
 
       {tokens != null && list.length === 0 && !error && (
         <View style={k.empty}>
-          <Text style={k.emptyTitle}>Sin tokens</Text>
-          <Text style={k.emptySub}>Esperando tokens migrados en Pulse...</Text>
+          <Text style={k.emptyTitle}>Sin tokens con LP quemado</Text>
+          <Text style={k.emptySub}>
+            Todos los tokens migrados tienen LP sin quemar o aún no hay datos.
+          </Text>
         </View>
       )}
 
@@ -132,7 +136,7 @@ export default function PulseFeed() {
         </View>
       ))}
 
-      <Text style={k.foot}>Tokens migrados en Pulse · se actualiza cada 700ms</Text>
+      <Text style={k.foot}>Solo LP quemado · se actualiza cada 700ms</Text>
     </ScrollView>
   );
 }
