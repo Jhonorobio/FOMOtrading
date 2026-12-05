@@ -53,7 +53,7 @@ export default function PulseFeed() {
 
   const list = (tokens || [])
     .slice()
-    .sort((a, b) => new Date(b.last_updated || b.detected_at || 0) - new Date(a.last_updated || a.detected_at || 0));
+    .sort((a, b) => new Date(b.migrated_at || b.detected_at || 0) - new Date(a.migrated_at || a.detected_at || 0));
 
   const onTokenPress = (t) => {
     router.push(`/(app)/(tabs)/index?ref=${encodeURIComponent(`solana:${t.mint}`)}`);
