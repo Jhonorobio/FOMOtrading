@@ -122,7 +122,7 @@ export const api = {
   trackerConfig: () => request('/api/tracker/config'),
   setTrackerConfig: (config) => request('/api/tracker/config', { method: 'PUT', body: config }),
   pulseMigrated: async () => {
-    const res = await fetch('https://pulse-production.trenchers.ai/pulse/migrated?limit=60&age_max=24000&pro_min=30&mcap_min=30000');
+    const res = await fetch('https://pulse-production.trenchers.ai/pulse/migrated?limit=60&age_max=24000&holders_min=290&pro_min=30&mcap_min=30000');
     if (!res.ok) throw new Error(`Pulse error ${res.status}`);
     return res.json();
   },
