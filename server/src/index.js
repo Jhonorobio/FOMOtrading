@@ -746,9 +746,6 @@ async function main() {
 
   flushDb();
 
-  // Photon Graduados (memescope col3): poller con sus propios filtros y su propio
-  // proxy — feed nuevo para la pestaña Photon de app y extensión + Telegram.
-  startPhotonGradsPoller();
 
   // Pulse Migrated (trenchers.ai): poller + trader notifier every 5s.
   startPulseMigratedPoller();
