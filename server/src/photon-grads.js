@@ -570,18 +570,7 @@ async function checkPhotonTraders() {
 
       if (passes) {
         markTraderNotified(address);
-        const minsGraduated = t.firstSeenAt ? Math.round((Date.now() - new Date(t.firstSeenAt).getTime()) / 60000) : null;
-        const msg = `🚀 <b>Photon Graduado con traders</b>\n` +
-          `Symbol: ${t.symbol || address.slice(0, 8)}\n` +
-          (t.name ? `Name: ${t.name}\n` : '') +
-          `Address: <code>${address}</code>\n` +
-          `MC: ${formatMarketCap(t.marketCap || 0)} | Holders: ${t.holders || 0}\n` +
-          `Traders: FOMO ${fomoTraders} | Axiom ${axiomTraders} | Pump ${pumpTraders}\n` +
-          `Graduated: ${minsGraduated != null ? minsGraduated + 'm ago' : 'unknown'}\n` +
-          `<a href="https://photon-sol.tinyastro.io/en/lp/${address}">PHOTON</a> | ` +
-          `<a href="https://gmgn.ai/sol/token/${address}">GMGN</a> | ` +
-          `<a href="https://fomo.family/tokens/solana/${address}">FOMO</a>`;
-        await sendTelegramMessage(msg).catch(() => {});
+        console.log(`[photon-traders] Token passed trader filters: ${t.symbol || address.slice(0, 8)} (FOMO ${fomoTraders} | Axiom ${axiomTraders} | Pump ${pumpTraders}) - notification disabled`);
       }
     } catch (err) {
       console.error('[photon-traders] check failed for', address.slice(0, 8), err.message);
