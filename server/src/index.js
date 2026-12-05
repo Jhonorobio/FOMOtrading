@@ -21,11 +21,6 @@ import { JsonStore } from './json-store.js';
 import { startTelegramClient, fetchCallouts, fetchFomoTraders, fetchKolTraders, fetchPumpTraders, fetchAxiomTraders } from './services/telegram-client.js';
 import { sendTelegramMessage, formatMarketCap } from './telegram.js';
 import {
-  startPhotonGradsPoller, closePhotonGrads,
-  getPhotonGradsPayload, getPhotonGradsConfig, setPhotonGradsConfig,
-  getPhotonGradsStatus, testPhotonGradsProxy, FIELD_LABELS,
-} from './photon-grads.js';
-import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
   getPulseMigratedConfig, setPulseMigratedConfig, getPulseMigratedStatus,
 } from './pulse-migrated.js';
@@ -146,33 +141,6 @@ app.post('/api/proxy', requireSession, async (req, res, next) => {
   } catch (err) {
     next(err);
   }
-});
-
-/* ---------------- Photon Graduados (memescope col3) ---------------- */
-
-app.get('/api/photon-grads', async (_req, res) => {
-  res.json(getPhotonGradsPayload());
-});
-
-app.get('/api/photon-grads/config', async (_req, res) => {
-  res.json({
-    config: getPhotonGradsConfig(),
-    status: getPhotonGradsStatus(),
-    fieldLabels: FIELD_LABELS,
-  });
-});
-
-app.put('/api/photon-grads/config', requireSession, async (req, res, next) => {
-  try {
-    const config = setPhotonGradsConfig(req.body ?? {});
-    res.json({ ok: true, config, status: getPhotonGradsStatus() });
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.post('/api/photon-grads/proxy-test', requireSession, async (req, res) => {
-  res.json(await testPhotonGradsProxy(req.body ?? {}));
 });
 
 /* ---------------- Pulse Migrated (trenchers.ai) ---------------- */

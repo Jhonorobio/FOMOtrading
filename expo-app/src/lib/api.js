@@ -121,8 +121,6 @@ export const api = {
   },
   trackerConfig: () => request('/api/tracker/config'),
   setTrackerConfig: (config) => request('/api/tracker/config', { method: 'PUT', body: config }),
-  photonGrads: () => request('/api/photon-grads', { anonymous: true }),
-  setPhotonGradsConfig: (config) => request('/api/photon-grads/config', { method: 'PUT', body: config }),
   pulseMigrated: async () => {
     const res = await fetch('https://pulse-production.trenchers.ai/pulse/migrated?limit=60&age_max=24000&pro_min=30&mcap_min=30000');
     if (!res.ok) throw new Error(`Pulse error ${res.status}`);
