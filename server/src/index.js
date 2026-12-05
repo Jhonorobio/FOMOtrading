@@ -25,6 +25,10 @@ import {
   getPhotonGradsPayload, getPhotonGradsConfig, setPhotonGradsConfig,
   getPhotonGradsStatus, testPhotonGradsProxy, FIELD_LABELS,
 } from './photon-grads.js';
+import {
+  startPulseMigratedPoller, stopPulseMigratedPoller,
+  getPulseMigratedConfig, setPulseMigratedConfig, getPulseMigratedStatus,
+} from './pulse-migrated.js';
 
 const PORT = Number(process.env.PORT ?? 3001);
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -169,6 +173,28 @@ app.put('/api/photon-grads/config', requireSession, async (req, res, next) => {
 
 app.post('/api/photon-grads/proxy-test', requireSession, async (req, res) => {
   res.json(await testPhotonGradsProxy(req.body ?? {}));
+});
+
+/* ---------------- Pulse Migrated (trenchers.ai) ---------------- */
+
+app.get('/api/pulse-migrated', async (_req, res) => {
+  res.json({
+    config: getPulseMigratedConfig(),
+    status: getPulseMigratedStatus(),
+  });
+});
+
+app.get('/api/pulse-migrated/config', async (_req, res) => {
+  res.json({ config: getPulseMigratedConfig() });
+});
+
+app.put('/api/pulse-migrated/config', requireSession, async (req, res, next) => {
+  try {
+    const config = setPulseMigratedConfig(req.body ?? {});
+    res.json({ ok: true, config });
+  } catch (err) {
+    next(err);
+  }
 });
 
 /* ---------------- Telegram client (capture messages from channels) ---------------- */
@@ -755,6 +781,9 @@ async function main() {
   // Photon Graduados (memescope col3): poller con sus propios filtros y su propio
   // proxy — feed nuevo para la pestaña Photon de app y extensión + Telegram.
   startPhotonGradsPoller();
+
+  // Pulse Migrated (trenchers.ai): poller + trader notifier every 5s.
+  startPulseMigratedPoller();
 
   // Tracker background job: check tracked tokens for filter criteria every 10s
   // When a token passes filters (age <= 120min, MC >= $5k, callouts FOMO>=cfg.calloutFomoMin AND Axiom>=cfg.calloutAxiomMin, traders FOMO>=cfg.traderFomoMin AND Axiom>=cfg.traderAxiomMin),
