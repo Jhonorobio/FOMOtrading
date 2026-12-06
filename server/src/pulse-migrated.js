@@ -21,6 +21,10 @@ const fiveTradersStore = new JsonStore('pulse_migrated_5traders_notified');   //
 const FIVE_TRADERS_MIN = 5;
 // Pump traders only count up to this cap toward the 5-traders total.
 const PUMP_TRADERS_CAP = 2;
+// The "Nuevo token en Pulse Migrated" alert is OFF: the feed lists dozens of tokens
+// and it flooded the chat. Tokens are still marked as seen while it is off, so
+// flipping this to true only alerts for tokens that appear after that moment.
+const NOTIFY_NEW_TOKENS = false;
 
 let poller = null;
 let inflight = null;
@@ -101,6 +105,7 @@ async function fetchPulseMigrated() {
 
 async function notifyNewToken(t) {
   markSeen(t.mint, t);
+  if (!NOTIFY_NEW_TOKENS) return;
   const msg = `🪙 <b>Nuevo token en Pulse Migrated</b>\n` +
     `Symbol: ${t.symbol || t.mint.slice(0, 8)}\n` +
     (t.name ? `Name: ${t.name}\n` : '') +
