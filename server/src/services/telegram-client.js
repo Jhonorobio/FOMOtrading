@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { saveTelegramMessage, saveDetectedToken, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
+import { proxiedFetch } from '../http-client.js';
 
 const DATA_DIR = join(process.cwd(), 'data');
 const SESSION_PATH = join(DATA_DIR, 'telegram-session.txt');
@@ -136,40 +137,19 @@ function extractSolanaAddresses(text) {
  * Fetch Axiom callout count from GMGN API.
  * Returns { count, callers } or null on failure.
  */
-// CycleTLS instance for GMGN (Cloudflare-protected)
-let gmgnCycleTLS = null;
-async function getGmgnCycleTLS() {
-  if (!gmgnCycleTLS) {
-    const initCycleTLS = (await import('cycletls')).default;
-    gmgnCycleTLS = await initCycleTLS();
-  }
-  return gmgnCycleTLS;
-}
 
 async function fetchAxiomCallouts(address) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=axiom&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    }, 'GET');
-    if (resp.status !== 200) return null;
-
-    // CycleTLS may return parsed object or raw bytes
-    let data;
-    const raw = resp.data;
-    if (raw && typeof raw === 'object' && !Buffer.isBuffer(raw)) {
-      data = raw;
-    } else {
-      const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw ?? '');
-      data = JSON.parse(text);
-    }
-
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
     if (data.code !== 0 || !data.data?.list) return null;
     const list = data.data.list;
     const callers = list.map((c) => ({
@@ -192,21 +172,16 @@ async function fetchAxiomCallouts(address) {
  */
 export async function fetchFomoTraders(address) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_fomo&min_amount_usd=500&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    }, 'GET');
-    if (resp.status !== 200) return null;
-
-    let data = resp.data;
-    if (typeof data === 'string') data = JSON.parse(data);
-    if (Buffer.isBuffer(data)) data = JSON.parse(data.toString('utf8'));
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
 
     if (data.code !== 0 || !data.data?.trades) return null;
 
@@ -232,21 +207,16 @@ export async function fetchFomoTraders(address) {
  */
 export async function fetchKolTraders(address) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=kol&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    }, 'GET');
-    if (resp.status !== 200) return null;
-
-    let data = resp.data;
-    if (typeof data === 'string') data = JSON.parse(data);
-    if (Buffer.isBuffer(data)) data = JSON.parse(data.toString('utf8'));
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
 
     if (data.code !== 0 || !data.data?.trades) return null;
 
@@ -272,21 +242,16 @@ export async function fetchKolTraders(address) {
  */
 async function fetchCommunityCallouts(address) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/api/v1/token/sol/${address}/community/klines?period=30s`;
-    const resp = await client(url, {
-      client: 'chrome131',
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    }, 'GET');
-    if (resp.status !== 200) return null;
-
-    let data = resp.data;
-    if (typeof data === 'string') data = JSON.parse(data);
-    if (Buffer.isBuffer(data)) data = JSON.parse(data.toString('utf8'));
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
 
     if (data.code !== 0 || !data.data?.klines) return null;
 
@@ -314,21 +279,16 @@ async function fetchCommunityCallouts(address) {
  */
 export async function fetchPumpTraders(address) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_pumpfun&min_amount_usd=500&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    }, 'GET');
-    if (resp.status !== 200) return null;
-
-    let data = resp.data;
-    if (typeof data === 'string') data = JSON.parse(data);
-    if (Buffer.isBuffer(data)) data = JSON.parse(data.toString('utf8'));
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
 
     if (data.code !== 0 || !data.data?.trades) return null;
 
@@ -354,21 +314,16 @@ export async function fetchPumpTraders(address) {
  */
 export async function fetchAxiomTraders(address) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_axiom&min_amount_usd=500&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    }, 'GET');
-    if (resp.status !== 200) return null;
-
-    let data = resp.data;
-    if (typeof data === 'string') data = JSON.parse(data);
-    if (Buffer.isBuffer(data)) data = JSON.parse(data.toString('utf8'));
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
 
     if (data.code !== 0 || !data.data?.trades) return null;
 
@@ -399,21 +354,16 @@ export async function fetchAxiomTraders(address) {
  */
 export async function fetchCallouts(address) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=fomo,axiom,twitter&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    }, 'GET');
-    if (resp.status !== 200) return null;
-
-    let data = resp.data;
-    if (typeof data === 'string') data = JSON.parse(data);
-    if (Buffer.isBuffer(data)) data = JSON.parse(data.toString('utf8'));
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
 
     if (data.code !== 0 || !data.data?.list) return null;
 
