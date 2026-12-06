@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { saveTelegramMessage, saveDetectedToken, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
-
+import { proxiedFetch, getActiveProxyUrl } from '../http-client.js';
 
 const DATA_DIR = join(process.cwd(), 'data');
 const SESSION_PATH = join(DATA_DIR, 'telegram-session.txt');
@@ -151,7 +151,7 @@ async function fetchAxiomCallouts(address) {
   try {
     const proxyUrl = getActiveProxyUrl();
     const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=axiom&limit=100`;
-    const resp = await fetch(url, {
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
@@ -187,7 +187,7 @@ export async function fetchFomoTraders(address) {
   try {
     const proxyUrl = getActiveProxyUrl();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_fomo&min_amount_usd=500&limit=100`;
-    const resp = await fetch(url, {
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
@@ -226,7 +226,7 @@ export async function fetchKolTraders(address) {
   try {
     const proxyUrl = getActiveProxyUrl();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=kol&limit=100`;
-    const resp = await fetch(url, {
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
@@ -265,7 +265,7 @@ async function fetchCommunityCallouts(address) {
   try {
     const proxyUrl = getActiveProxyUrl();
     const url = `https://gmgn.ai/api/v1/token/sol/${address}/community/klines?period=30s`;
-    const resp = await fetch(url, {
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
@@ -306,7 +306,7 @@ export async function fetchPumpTraders(address) {
   try {
     const proxyUrl = getActiveProxyUrl();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_pumpfun&min_amount_usd=500&limit=100`;
-    const resp = await fetch(url, {
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
@@ -345,7 +345,7 @@ export async function fetchAxiomTraders(address) {
   try {
     const proxyUrl = getActiveProxyUrl();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_axiom&min_amount_usd=500&limit=100`;
-    const resp = await fetch(url, {
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
@@ -384,7 +384,7 @@ export async function fetchCallouts(address) {
   try {
     const proxyUrl = getActiveProxyUrl();
     const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=fomo,axiom,twitter&limit=100`;
-    const resp = await fetch(url, {
+    const resp = await proxiedFetch(url, {
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
@@ -479,7 +479,7 @@ async function fetchTokenInfo(address, messageRecord) {
     const kolTraders = kolRes?.count || 0;
     const pumpTraders = pumpRes?.count || 0;
     const axiomTraders = axiomTradersRes?.count || 0;
-        const calloutFomo = calloutsRes?.fomo || 0;
+    const calloutFomo = calloutsRes?.fomo || 0;
     const calloutAxiom = calloutsRes?.axiom || 0;
     const calloutTwitter = calloutsRes?.twitter || 0;
     const calloutTwitter10k = calloutsRes?.twitter10k || 0;
@@ -509,7 +509,7 @@ async function fetchTokenInfo(address, messageRecord) {
       communityCallouts: 0,
       pumpTraders,
       axiomTraders,
-        calloutFomo,
+      calloutFomo,
       calloutAxiom,
       calloutTwitter,
       calloutTwitter10k,
