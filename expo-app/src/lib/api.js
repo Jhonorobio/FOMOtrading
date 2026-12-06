@@ -123,11 +123,9 @@ export const api = {
   setTrackerConfig: (config) => request('/api/tracker/config', { method: 'PUT', body: config }),
   photonGrads: () => request('/api/photon-grads', { anonymous: true }),
   setPhotonGradsConfig: (config) => request('/api/photon-grads/config', { method: 'PUT', body: config }),
-  pulseMigrated: async () => {
-    const res = await fetch('https://pulse-production.trenchers.ai/pulse/migrated?limit=60&age_max=24000&holders_min=290&pro_min=30&mcap_min=30000');
-    if (!res.ok) throw new Error(`Pulse error ${res.status}`);
-    return res.json();
-  },
+  // The paper server polls trenchers.ai once every 700ms and shares that snapshot
+  // here, so the app never calls the external Pulse endpoint directly.
+  pulseMigrated: () => request('/api/pulse-migrated', { anonymous: true }),
 
   me: () => request('/api/me'),
   assetState: (chain, address) =>

@@ -1,5 +1,6 @@
 // Pulse Migrated tab — shows tokens migrated on Pulse (trenchers.ai).
-// Polls the public Pulse endpoint every 700ms.
+// Polls the paper server's /api/pulse-migrated; the server is the only one hitting
+// the external Pulse endpoint (every 700ms).
 import { useState, useEffect } from 'react';
 import { ScrollView } from 'react-native';
 import { Screen, Notice } from '../../../components/ui';

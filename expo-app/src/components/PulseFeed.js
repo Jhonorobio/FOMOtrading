@@ -1,5 +1,6 @@
 // Pulse Migrated feed — tokens migrated on Pulse (trenchers.ai).
-// Source: GET https://pulse-production.trenchers.ai/pulse/migrated (polled every 700ms).
+// Source: GET /api/pulse-migrated on the paper server — it is the only caller of the
+// external endpoint (polls https://pulse-production.trenchers.ai/pulse/migrated every 700ms).
 import { useEffect, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, ScrollView, ActivityIndicator, Linking } from 'react-native';
 import { router } from 'expo-router';

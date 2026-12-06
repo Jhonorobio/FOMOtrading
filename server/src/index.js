@@ -22,7 +22,7 @@ import { startTelegramClient, fetchCallouts, fetchFomoTraders, fetchKolTraders, 
 import { sendTelegramMessage, formatMarketCap } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
-  getPulseMigratedConfig, setPulseMigratedConfig, getPulseMigratedStatus,
+  getPulseMigratedConfig, setPulseMigratedConfig, getPulseMigratedStatus, getPulseMigratedStates,
 } from './pulse-migrated.js';
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -147,6 +147,9 @@ app.post('/api/proxy', requireSession, async (req, res, next) => {
 
 app.get('/api/pulse-migrated', async (_req, res) => {
   res.json({
+    ok: true,
+    ready: true,
+    states: getPulseMigratedStates(),
     config: getPulseMigratedConfig(),
     status: getPulseMigratedStatus(),
   });

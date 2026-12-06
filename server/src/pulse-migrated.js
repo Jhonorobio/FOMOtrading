@@ -1,5 +1,5 @@
 // Pulse Migrated — live feeder of Pulse trenchers.ai migrated column.
-// Polls the public Pulse endpoint every 5s, detects new tokens, sends Telegram
+// Polls the public Pulse endpoint every 700ms, detects new tokens, sends Telegram
 // notifications for new tokens and for tokens that pass trader filters
 // (same conditions as Photon Graduados: Axiom >= 2 OR FOMO >= 2 OR Pump >= 3).
 import { JsonStore } from './json-store.js';
@@ -9,7 +9,7 @@ import { fetchFomoTraders, fetchAxiomTraders, fetchPumpTraders } from './service
 const PULSE_URL =
   'https://pulse-production.trenchers.ai/pulse/migrated?limit=60&age_max=24000&pro_min=30&mcap_min=30000';
 
-const POLL_MS = 5000;          // poll Pulse endpoint every 5s
+const POLL_MS = 700;          // poll Pulse endpoint every 700ms
 const FETCH_TIMEOUT_MS = 10_000;
 
 const configStore = new JsonStore('pulse_migrated_config');
@@ -105,18 +105,9 @@ async function checkPulseTraders() {
   const config = getPulseMigratedConfig();
   if (config.enabled === false) return;
 
-  // Re-fetch Pulse to get current token list
-  let data;
-  try {
-    data = await fetchPulseMigrated();
-  } catch (err) {
-    console.error('[pulse-traders] fetch failed:', err.message);
-    return;
-  }
-
-  const states = data.states ?? [];
-  for (const t of states) {
-    if (!t.mint) continue;
+  // Read the shared in-memory snapshot instead of hitting the Pulse endpoint again.
+  for (const { raw: t } of tracked.values()) {
+    if (!t?.mint) continue;
     if (wasTraderNotified(t.mint)) continue;
 
     try {
@@ -153,6 +144,15 @@ async function checkPulseTraders() {
   }
 }
 
+/* ---------------- tracked tokens (in-memory) ---------------- */
+
+// Single source of truth for the Pulse feed: the server polls trenchers.ai once
+// every POLL_MS and every consumer (HTTP API + Telegram notifier) reads from here,
+// so the external endpoint is hit exactly once per tick.
+let tracked = new Map(); // address -> { ...normalized fields, raw: <original Pulse item> }
+let lastTickAt = null;
+let lastError = null;
+
 /* ---------------- poller tick ---------------- */
 
 async function pulseTick() {
@@ -163,13 +163,39 @@ async function pulseTick() {
     const data = await fetchPulseMigrated();
     const states = data.states ?? [];
 
+    // Rebuild the snapshot so it matches exactly what the external feed returns
+    // (the feed is capped at limit=60; tokens that left it disappear here too).
+    const next = new Map();
     for (const t of states) {
       if (!t.mint) continue;
       if (!wasSeen(t.mint)) {
         await notifyNewToken(t);
       }
+      next.set(t.mint, {
+        address: t.mint,
+        chainId: 'solana',
+        symbol: t.symbol || null,
+        name: t.name || null,
+        logo: t.image_url || null,
+        marketCap: t.market_cap_usd || null,
+        holders: t.holder_count || 0,
+        buys: t.buy_count || 0,
+        sells: t.sell_count || 0,
+        volume: t.volume_24h_usd || 0,
+        createdAt: t.created_at || null,
+        firstSeenAt: t.migrated_at || t.created_at || null,
+        lastSeenAt: t.last_updated || t.detected_at || null,
+        visible: true,
+        source: t.source || 'pulse',
+        sourceName: t.name || null,
+        raw: t,
+      });
     }
+    tracked = next;
+    lastTickAt = Date.now();
+    lastError = null;
   } catch (err) {
+    lastError = err.message;
     console.error('[pulse-migrated] tick error:', err.message);
   }
 }
@@ -214,10 +240,10 @@ export function startPulseMigratedPoller() {
   void pulseTick();
 
   // Trader notifier: same 5s cadence as Photon Graduados
-  setInterval(traderPollTick, POLL_MS);
+  setInterval(traderPollTick, 5000);
   void traderPollTick();
 
-  console.log('[pulse-migrated] poller started (5s tick)');
+  console.log('[pulse-migrated] poller started (700ms tick)');
   console.log('[pulse-migrated] trader notifier started (5s tick)');
 }
 
@@ -230,7 +256,24 @@ export function getPulseMigratedStatus() {
   return {
     enabled: getPulseMigratedConfig().enabled,
     pollMs: POLL_MS,
+    trackedCount: tracked.size,
+    lastTickAt,
+    lastError,
     seenCount: Object.keys(seenStore.getAll()).length,
     traderNotifiedCount: Object.keys(traderNotifierStore.getAll()).length,
   };
+}
+
+/* ---------------- API data access ---------------- */
+
+export function getPulseMigratedTokens() {
+  return [...tracked.values()].slice().sort((a, b) => (b.marketCap || 0) - (a.marketCap || 0));
+}
+
+/** Original Pulse items (same shape the external endpoint returns: an array of states). */
+export function getPulseMigratedStates() {
+  return [...tracked.values()]
+    .map((t) => t.raw)
+    .filter(Boolean)
+    .sort((a, b) => new Date(b.migrated_at || b.detected_at || 0) - new Date(a.migrated_at || a.detected_at || 0));
 }
