@@ -17,13 +17,10 @@ import { TelegramClient } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
 import { NewMessage } from 'teleproto/events';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { saveTelegramMessage, saveDetectedToken, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
-
-const DATA_DIR = join(process.cwd(), 'data');
-const SESSION_PATH = join(DATA_DIR, 'telegram-session.txt');
+import { TELEGRAM_SESSION_PATH as SESSION_PATH } from '../data-dir.js';
 
 let client = null;
 let connected = false;

@@ -1,7 +1,6 @@
 import { mkdirSync, readFileSync, promises as fsp } from 'node:fs';
 import path from 'node:path';
-
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(import.meta.dirname, '..', 'data'));
+import { DATA_DIR } from './data-dir.js';
 
 export class JsonStore {
   #file;
