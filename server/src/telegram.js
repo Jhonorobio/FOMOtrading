@@ -54,7 +54,5 @@ export function graduateMessage(t, title = 'Nuevo token en Graduados') {
     `Address: <code>${t.address}</code>\n` +
     `Security Score: ${t.securityScore ?? '—'} | Holders: ${t.holders ?? '—'} | MK: ${formatMarketCap(t.marketCap)}\n` +
     `<a href="https://fomo.family/tokens/${t.chainId}/${t.address}">FOMO</a> | ` +
-    `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
-    `<a href="https://photon-sol.tinyastro.io/en/lp/${t.address}">PHOTON</a> | ` +
-    `<a href="paper-terminal://trade/${t.chainId}:${t.address}">App</a>`;
+    `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
 }

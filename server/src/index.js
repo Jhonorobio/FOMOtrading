@@ -320,8 +320,7 @@ app.get('/api/tracker/all', async (req, res, next) => {
           `MK: ${formatMarketCap(t.marketCapUsd)} | Vol24h: ${formatMarketCap(t.volume24hUsd)} | Age: ${t.ageMinutes != null ? t.ageMinutes + 'm' : 'â€”'}\n` +
           `FOMO: ${t.calloutFomo || 0} | Axiom: ${t.calloutAxiom || 0} | KOL: ${t.kolTraders || 0} | Pump: ${t.pumpTraders || 0}\n` +
           `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
-          `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
-          `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
+          `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
         sendTelegramMessage(msg).then((ok) => {
           if (ok) markTrackerTokenNotified(t.address);
         }).catch(() => {});
@@ -451,8 +450,7 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
           `MK: ${formatMarketCap(t.marketCapUsd)} | Age: ${t.ageMinutes != null ? t.ageMinutes + 'm' : 'â€”'}\n` +
           `Callouts: F${t.calloutFomo || 0} A${t.calloutAxiom || 0} | Traders: F${t.fomoTraders || 0} A${t.axiomTraders || 0} KOL${t.kolTraders || 0} Pump${t.pumpTraders || 0}\n` +
           `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
-          `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
-          `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
+          `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
         sendTelegramMessage(msg).then((ok) => {
           if (ok) markTrackerTokenNotified(t.address);
         }).catch(() => {});
@@ -874,8 +872,7 @@ async function main() {
                 `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Vol24h: ${formatMarketCap(q?.volume24hUsd ?? t.volume24hUsd)} | Age: ${ageMinutes}m\n` +
                 `Callouts: F${calloutFomo} A${calloutAxiom} | Traders: F${fomoTraders} A${axiomTraders} KOL${kolTraders} Pump${pumpTraders}\n` +
                 `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
-                `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
-                `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
+                `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
               sendTelegramMessage(msg).then((ok) => {
                 if (ok) markTrackerTokenNotified(t.address);
               }).catch(() => {});
@@ -923,8 +920,7 @@ async function main() {
               `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
               `Traders: FOMO ${f} | Axiom ${a} | Pump ${p} (máx 2) — total ${total}\n` +
               `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
-              `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
-              `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
+              `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
             console.log(`[tracker-bg] 5-traders alert: ${t.symbol || t.address.slice(0, 8)} (F:${f} P:${p} A:${a} = ${total})`);
             sendTelegramMessage(msg).then((ok) => {
               if (ok) tracker5TradersStore.set(t.address, { at: Date.now(), total });

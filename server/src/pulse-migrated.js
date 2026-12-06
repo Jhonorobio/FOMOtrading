@@ -108,8 +108,8 @@ async function notifyNewToken(t) {
     `MC: ${formatMarketCap(t.market_cap_usd || 0)} | Holders: ${t.holder_count || 0}\n` +
     `Source: ${t.source || '—'} | Phase: ${t.phase || '—'}\n` +
     `Migrated: ${formatTime(t.migrated_at)}\n` +
-    `<a href="https://dexscreener.com/solana/${t.main_pool || t.mint}">DEX</a> | ` +
-    `<a href="https://fomo.family/tokens/solana/${t.mint}">FOMO</a>`;
+    `<a href="https://fomo.family/tokens/solana/${t.mint}">FOMO</a> | ` +
+    `<a href="https://gmgn.ai/sol/token/${t.mint}">GMGN</a>`;
   await sendTelegramMessage(msg).catch(() => {});
 }
 
@@ -153,9 +153,8 @@ async function checkPulseTraders() {
           `MC: ${formatMarketCap(t.market_cap_usd || 0)} | Holders: ${t.holder_count || 0}\n` +
           `Traders: FOMO ${fomoTraders} | Axiom ${axiomTraders} | Pump ${pumpTraders}\n` +
           `Migrated: ${minsAgo(t.migrated_at) != null ? minsAgo(t.migrated_at) + 'm ago' : 'unknown'}\n` +
-          `<a href="https://dexscreener.com/solana/${t.main_pool || t.mint}">DEX</a> | ` +
-          `<a href="https://gmgn.ai/sol/token/${t.mint}">GMGN</a> | ` +
-          `<a href="https://fomo.family/tokens/solana/${t.mint}">FOMO</a>`;
+          `<a href="https://fomo.family/tokens/solana/${t.mint}">FOMO</a> | ` +
+          `<a href="https://gmgn.ai/sol/token/${t.mint}">GMGN</a>`;
         await sendTelegramMessage(msg).catch(() => {});
       }
 
@@ -169,9 +168,8 @@ async function checkPulseTraders() {
           `MC: ${formatMarketCap(t.market_cap_usd || 0)} | Holders: ${t.holder_count || 0}\n` +
           `Traders: FOMO ${fomoTraders} | Axiom ${axiomTraders} | Pump ${pumpTraders} (máx 2) — total ${total}\n` +
           `Migrated: ${minsAgo(t.migrated_at) != null ? minsAgo(t.migrated_at) + 'm ago' : 'unknown'}\n` +
-          `<a href="https://dexscreener.com/solana/${t.main_pool || t.mint}">DEX</a> | ` +
-          `<a href="https://gmgn.ai/sol/token/${t.mint}">GMGN</a> | ` +
-          `<a href="https://fomo.family/tokens/solana/${t.mint}">FOMO</a>`;
+          `<a href="https://fomo.family/tokens/solana/${t.mint}">FOMO</a> | ` +
+          `<a href="https://gmgn.ai/sol/token/${t.mint}">GMGN</a>`;
         await sendTelegramMessage(msg).catch(() => {});
       }
     } catch (err) {

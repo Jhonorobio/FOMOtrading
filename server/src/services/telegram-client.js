@@ -587,9 +587,7 @@ async function sendDetectedTokenNotification(t) {
     `MK: ${mc} | Price: ${price} | Vol24h: ${vol} | Age: ${age}\n` +
     (filters.length > 0 ? filters.join(' | ') + '\n' : '') +
     `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
-    `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a> | ` +
-    `<a href="https://pump.fun/${t.address}">PumpFun</a> | ` +
-    `<a href="paper-terminal://trade/solana:${t.address}">App</a>`;
+    `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
 
   await sendTelegramMessage(msg);
 }
