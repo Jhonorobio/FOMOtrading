@@ -15,6 +15,12 @@ const FETCH_TIMEOUT_MS = 10_000;
 const configStore = new JsonStore('pulse_migrated_config');
 const seenStore = new JsonStore('pulse_migrated_seen');        // dedup new-token notifications
 const traderNotifierStore = new JsonStore('pulse_migrated_trader_notified'); // dedup trader alerts
+const fiveTradersStore = new JsonStore('pulse_migrated_5traders_notified');   // dedup 5-traders alerts
+
+// Independent rule: notify once when FOMO + Axiom + Pump traders reach this total.
+const FIVE_TRADERS_MIN = 5;
+// Pump traders only count up to this cap toward the 5-traders total.
+const PUMP_TRADERS_CAP = 2;
 
 let poller = null;
 let inflight = null;
@@ -56,6 +62,14 @@ function wasTraderNotified(address) {
 
 function markTraderNotified(address) {
   traderNotifierStore.set(address, { at: Date.now() });
+}
+
+function wasFiveTradersNotified(address) {
+  return Boolean(fiveTradersStore.get(address));
+}
+
+function markFiveTradersNotified(address, total) {
+  fiveTradersStore.set(address, { at: Date.now(), total });
 }
 
 function formatTime(ts) {
@@ -108,7 +122,11 @@ async function checkPulseTraders() {
   // Read the shared in-memory snapshot instead of hitting the Pulse endpoint again.
   for (const { raw: t } of tracked.values()) {
     if (!t?.mint) continue;
-    if (wasTraderNotified(t.mint)) continue;
+    // Both rules have their own dedup: a token already notified by the traders
+    // rule can still fire the independent 5-traders rule (and vice versa).
+    const traderDone = wasTraderNotified(t.mint);
+    const fiveDone = wasFiveTradersNotified(t.mint);
+    if (traderDone && fiveDone) continue;
 
     try {
       const [fomoRes, axiomRes, pumpRes] = await Promise.all([
@@ -119,12 +137,14 @@ async function checkPulseTraders() {
       const fomoTraders = fomoRes?.count || 0;
       const axiomTraders = axiomRes?.count || 0;
       const pumpTraders = pumpRes?.count || 0;
+      const pumpCounted = Math.min(pumpTraders, PUMP_TRADERS_CAP);
+      const total = fomoTraders + axiomTraders + pumpCounted;
 
       // Same conditions as Photon Graduados:
       // Axiom >= 2 OR FOMO >= 2 OR Pump >= 3
       const passes = (axiomTraders >= 2) || (fomoTraders >= 2) || (pumpTraders >= 3);
 
-      if (passes) {
+      if (passes && !traderDone) {
         markTraderNotified(t.mint);
         const msg = `🚀 <b>Pulse token con traders</b>\n` +
           `Symbol: ${t.symbol || t.mint.slice(0, 8)}\n` +
@@ -132,6 +152,22 @@ async function checkPulseTraders() {
           `Address: <code>${t.mint}</code>\n` +
           `MC: ${formatMarketCap(t.market_cap_usd || 0)} | Holders: ${t.holder_count || 0}\n` +
           `Traders: FOMO ${fomoTraders} | Axiom ${axiomTraders} | Pump ${pumpTraders}\n` +
+          `Migrated: ${minsAgo(t.migrated_at) != null ? minsAgo(t.migrated_at) + 'm ago' : 'unknown'}\n` +
+          `<a href="https://dexscreener.com/solana/${t.main_pool || t.mint}">DEX</a> | ` +
+          `<a href="https://gmgn.ai/sol/token/${t.mint}">GMGN</a> | ` +
+          `<a href="https://fomo.family/tokens/solana/${t.mint}">FOMO</a>`;
+        await sendTelegramMessage(msg).catch(() => {});
+      }
+
+      // Independent rule: FOMO + Axiom + Pump traders >= 5.
+      if (total >= FIVE_TRADERS_MIN && !fiveDone) {
+        markFiveTradersNotified(t.mint, total);
+        const msg = `📣 <b>PULSE · Token con ${FIVE_TRADERS_MIN}+ traders</b>\n` +
+          `Symbol: ${t.symbol || t.mint.slice(0, 8)}\n` +
+          (t.name ? `Name: ${t.name}\n` : '') +
+          `Address: <code>${t.mint}</code>\n` +
+          `MC: ${formatMarketCap(t.market_cap_usd || 0)} | Holders: ${t.holder_count || 0}\n` +
+          `Traders: FOMO ${fomoTraders} | Axiom ${axiomTraders} | Pump ${pumpTraders} (máx 2) — total ${total}\n` +
           `Migrated: ${minsAgo(t.migrated_at) != null ? minsAgo(t.migrated_at) + 'm ago' : 'unknown'}\n` +
           `<a href="https://dexscreener.com/solana/${t.main_pool || t.mint}">DEX</a> | ` +
           `<a href="https://gmgn.ai/sol/token/${t.mint}">GMGN</a> | ` +
@@ -261,6 +297,7 @@ export function getPulseMigratedStatus() {
     lastError,
     seenCount: Object.keys(seenStore.getAll()).length,
     traderNotifiedCount: Object.keys(traderNotifierStore.getAll()).length,
+    fiveTradersNotifiedCount: Object.keys(fiveTradersStore.getAll()).length,
   };
 }
 
