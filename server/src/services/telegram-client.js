@@ -21,7 +21,6 @@ import { join } from 'node:path';
 import { saveTelegramMessage, saveDetectedToken, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
-import { proxiedFetch, getActiveProxyUrl } from '../http-client.js';
 
 const DATA_DIR = join(process.cwd(), 'data');
 const SESSION_PATH = join(DATA_DIR, 'telegram-session.txt');
@@ -37,6 +36,17 @@ let monitoredChannels = [];
 
 // Tracked channels: tokens detected here get "tracked" status
 const TRACKED_CHANNELS = ['2270552242', '2589360530'];
+
+// CycleTLS instance for GMGN (Cloudflare-protected)
+let gmgnCycleTLS = null;
+
+async function getGmgnCycleTLS() {
+  if (!gmgnCycleTLS) {
+    const initCycleTLS = (await import('cycletls')).default;
+    gmgnCycleTLS = await initCycleTLS();
+  }
+  return gmgnCycleTLS;
+}
 
 function loadSession() {
   // Priority: env var > file
@@ -149,17 +159,18 @@ function formatGmgnError(err, address) {
  */
 async function fetchAxiomCallouts(address) {
   try {
-    const proxyUrl = getActiveProxyUrl();
+    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=axiom&limit=100`;
-    const resp = await proxiedFetch(url, {
+    const resp = await client(url, {
+      client: 'chrome131',
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    });
-    if (!resp.ok) {
-      console.warn(`[telegram-client] GMGN Axiom callouts fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}] proxy=${proxyUrl || 'none'}`);
+    }, 'GET');
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN Axiom callouts fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
     }
     const data = await resp.json();
@@ -185,17 +196,18 @@ async function fetchAxiomCallouts(address) {
  */
 export async function fetchFomoTraders(address) {
   try {
-    const proxyUrl = getActiveProxyUrl();
+    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_fomo&min_amount_usd=500&limit=100`;
-    const resp = await proxiedFetch(url, {
+    const resp = await client(url, {
+      client: 'chrome131',
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    });
-    if (!resp.ok) {
-      console.warn(`[telegram-client] GMGN FOMO fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}] proxy=${proxyUrl || 'none'}`);
+    }, 'GET');
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN FOMO fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
     }
     const data = await resp.json();
@@ -224,17 +236,18 @@ export async function fetchFomoTraders(address) {
  */
 export async function fetchKolTraders(address) {
   try {
-    const proxyUrl = getActiveProxyUrl();
+    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=kol&limit=100`;
-    const resp = await proxiedFetch(url, {
+    const resp = await client(url, {
+      client: 'chrome131',
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    });
-    if (!resp.ok) {
-      console.warn(`[telegram-client] GMGN KOL fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}] proxy=${proxyUrl || 'none'}`);
+    }, 'GET');
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN KOL fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
     }
     const data = await resp.json();
@@ -263,17 +276,18 @@ export async function fetchKolTraders(address) {
  */
 async function fetchCommunityCallouts(address) {
   try {
-    const proxyUrl = getActiveProxyUrl();
+    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/api/v1/token/sol/${address}/community/klines?period=30s`;
-    const resp = await proxiedFetch(url, {
+    const resp = await client(url, {
+      client: 'chrome131',
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    });
-    if (!resp.ok) {
-      console.warn(`[telegram-client] GMGN community klines fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}] proxy=${proxyUrl || 'none'}`);
+    }, 'GET');
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN community klines fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
     }
     const data = await resp.json();
@@ -304,17 +318,18 @@ async function fetchCommunityCallouts(address) {
  */
 export async function fetchPumpTraders(address) {
   try {
-    const proxyUrl = getActiveProxyUrl();
+    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_pumpfun&min_amount_usd=500&limit=100`;
-    const resp = await proxiedFetch(url, {
+    const resp = await client(url, {
+      client: 'chrome131',
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    });
-    if (!resp.ok) {
-      console.warn(`[telegram-client] GMGN PUMP fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}] proxy=${proxyUrl || 'none'}`);
+    }, 'GET');
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN PUMP fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
     }
     const data = await resp.json();
@@ -343,17 +358,18 @@ export async function fetchPumpTraders(address) {
  */
 export async function fetchAxiomTraders(address) {
   try {
-    const proxyUrl = getActiveProxyUrl();
+    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_axiom&min_amount_usd=500&limit=100`;
-    const resp = await proxiedFetch(url, {
+    const resp = await client(url, {
+      client: 'chrome131',
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    });
-    if (!resp.ok) {
-      console.warn(`[telegram-client] GMGN Axiom traders fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}] proxy=${proxyUrl || 'none'}`);
+    }, 'GET');
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN Axiom traders fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
     }
     const data = await resp.json();
@@ -382,17 +398,18 @@ export async function fetchAxiomTraders(address) {
  */
 export async function fetchCallouts(address) {
   try {
-    const proxyUrl = getActiveProxyUrl();
+    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=fomo,axiom,twitter&limit=100`;
-    const resp = await proxiedFetch(url, {
+    const resp = await client(url, {
+      client: 'chrome131',
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Referer': 'https://gmgn.ai/',
         'Origin': 'https://gmgn.ai',
       },
-    });
-    if (!resp.ok) {
-      console.warn(`[telegram-client] GMGN callouts fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}] proxy=${proxyUrl || 'none'}`);
+    }, 'GET');
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN callouts fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
     }
     const data = await resp.json();
@@ -731,7 +748,6 @@ export async function startTelegramClient() {
     lastError = null;
     console.log('[telegram-client] Connected and listening for messages');
     console.log('[telegram-client] Monitored channels:', monitoredChannels.length ? monitoredChannels.join(', ') : 'ALL');
-    console.log('[telegram-client] Active proxy:', getActiveProxyUrl() || 'none');
     return { ok: true, message: 'Connected and listening' };
   } catch (err) {
     lastError = err.message;
@@ -762,7 +778,6 @@ export function getTelegramClientStatus() {
     monitoredChannels,
     hasSession: !!loadSession(),
     hasCredentials: Boolean(process.env.TELEGRAM_API_ID && process.env.TELEGRAM_API_HASH),
-    proxyUrl: getActiveProxyUrl() || null,
   };
 }
 
