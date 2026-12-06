@@ -128,15 +128,17 @@ export const api = {
   pulseMigrated: () => request('/api/pulse-migrated', { anonymous: true }),
 
   me: () => request('/api/me'),
+  // These need the session: the server guards them with requireSession
+  // (asset-state uses optionalSession but still returns the account + position when the token is sent).
   assetState: (chain, address) =>
-    request(`/api/asset-state?chain=${encodeURIComponent(chain)}&address=${encodeURIComponent(address)}`, { anonymous: true }),
-  portfolio: (tzOffsetMinutes = 0) => request(`/api/portfolio?tzOffset=${tzOffsetMinutes}`, { anonymous: true }),
+    request(`/api/asset-state?chain=${encodeURIComponent(chain)}&address=${encodeURIComponent(address)}`),
+  portfolio: (tzOffsetMinutes = 0) => request(`/api/portfolio?tzOffset=${tzOffsetMinutes}`),
   trades: (params = {}) => {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));
     const q = qs.toString();
-    return request(`/api/trades${q ? `?${q}` : ''}`, { anonymous: true });
+    return request(`/api/trades${q ? `?${q}` : ''}`);
   },
-  closedTrades: () => request('/api/closed-trades', { anonymous: true }),
+  closedTrades: () => request('/api/closed-trades'),
   placeTrade: ({ chain, address, side, amountUsd, percent }) =>
     request('/api/trades', {
       method: 'POST',
