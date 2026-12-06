@@ -121,6 +121,8 @@ export const api = {
   },
   trackerConfig: () => request('/api/tracker/config'),
   setTrackerConfig: (config) => request('/api/tracker/config', { method: 'PUT', body: config }),
+  photonGrads: () => request('/api/photon-grads', { anonymous: true }),
+  setPhotonGradsConfig: (config) => request('/api/photon-grads/config', { method: 'PUT', body: config }),
   pulseMigrated: async () => {
     const res = await fetch('https://pulse-production.trenchers.ai/pulse/migrated?limit=60&age_max=24000&holders_min=290&pro_min=30&mcap_min=30000');
     if (!res.ok) throw new Error(`Pulse error ${res.status}`);
@@ -129,14 +131,14 @@ export const api = {
 
   me: () => request('/api/me'),
   assetState: (chain, address) =>
-    request(`/api/asset-state?chain=${encodeURIComponent(chain)}&address=${encodeURIComponent(address)}`),
-  portfolio: (tzOffsetMinutes = 0) => request(`/api/portfolio?tzOffset=${tzOffsetMinutes}`),
+    request(`/api/asset-state?chain=${encodeURIComponent(chain)}&address=${encodeURIComponent(address)}`, { anonymous: true }),
+  portfolio: (tzOffsetMinutes = 0) => request(`/api/portfolio?tzOffset=${tzOffsetMinutes}`, { anonymous: true }),
   trades: (params = {}) => {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));
     const q = qs.toString();
-    return request(`/api/trades${q ? `?${q}` : ''}`);
+    return request(`/api/trades${q ? `?${q}` : ''}`, { anonymous: true });
   },
-  closedTrades: () => request('/api/closed-trades'),
+  closedTrades: () => request('/api/closed-trades', { anonymous: true }),
   placeTrade: ({ chain, address, side, amountUsd, percent }) =>
     request('/api/trades', {
       method: 'POST',
@@ -150,11 +152,23 @@ export const api = {
       },
     }),
   closePosition: (chain, address) =>
-    request('/api/positions/close', { method: 'POST', body: { chain, address, clientRequestId: makeClientRequestId() } }),
-  accountStart: (startingBalance) => request('/api/account/start', { method: 'POST', body: { startingBalance } }),
-  accountReset: (startingBalance) => request('/api/account/reset', { method: 'POST', body: { startingBalance } }),
+    request('/api/positions/close', {
+      method: 'POST',
+      body: { chain, address, clientRequestId: makeClientRequestId() },
+    }),
+  accountStart: (startingBalance) => request('/api/account/start', {
+    method: 'POST',
+    body: { startingBalance },
+  }),
+  accountReset: (startingBalance) => request('/api/account/reset', {
+    method: 'POST',
+    body: { startingBalance },
+  }),
   accountDelete: () => request('/api/account/delete', { method: 'POST' }),
-  saveProfile: (displayName) => request('/api/profile', { method: 'POST', body: { displayName } }),
+  saveProfile: (displayName) => request('/api/profile', {
+    method: 'POST',
+    body: { displayName },
+  }),
   consent: () => request('/api/consent', { method: 'POST', body: {} }),
   telegramTest: () => request('/api/telegram/test', { method: 'POST' }),
   setProxy: (proxyUrl) => request('/api/proxy', { method: 'POST', body: { proxyUrl } }),
