@@ -725,7 +725,7 @@ export async function startTelegramClient() {
 
         saveTelegramMessage(record);
         messageCount++;
-        console.log(`[telegram-client] Message detected from channel "${chatTitle}" (id: ${chatId}, username: ${chat?.username || 'none'}): ${text.slice(0, 80)}`);
+        console.log(`[telegram-client] Message from "${chatTitle}" (${chatId})`);
 
         // Detect token addresses (Solana contract addresses) in the message
         const addresses = extractSolanaAddresses(text);
