@@ -7,7 +7,7 @@ import { sendTelegramMessage, formatMarketCap } from './telegram.js';
 import { fetchFomoTraders, fetchAxiomTraders, fetchPumpTraders } from './services/telegram-client.js';
 
 const PULSE_URL =
-  'https://pulse-production.trenchers.ai/pulse/migrated?limit=60&age_max=24000&holders_min=300&pro_min=30&mcap_min=30000';
+  'https://pulse-production.trenchers.ai/pulse/migrated?limit=60&age_max=24000&holders_min=300&pro_min=200&mcap_min=30000';
 
 const POLL_MS = 700;          // poll Pulse endpoint every 700ms
 const FETCH_TIMEOUT_MS = 10_000;
