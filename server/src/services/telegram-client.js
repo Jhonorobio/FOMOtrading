@@ -20,7 +20,8 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { saveTelegramMessage, saveDetectedToken, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
-import { sendTelegramMessage, formatMarketCap, proxiedFetch, getActiveProxyUrl } from '../http-client.js';
+import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
+import { proxiedFetch, getActiveProxyUrl } from '../http-client.js';
 
 const DATA_DIR = join(process.cwd(), 'data');
 const SESSION_PATH = join(DATA_DIR, 'telegram-session.txt');
