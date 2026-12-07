@@ -25,6 +25,10 @@ const PUMP_TRADERS_CAP = 2;
 // and it flooded the chat. Tokens are still marked as seen while it is off, so
 // flipping this to true only alerts for tokens that appear after that moment.
 const NOTIFY_NEW_TOKENS = false;
+// The "Pulse token con traders" alert is OFF too (same flooding problem).
+// Tokens are still marked as notified while it is off, so re-enabling only
+// alerts for tokens that cross the condition afterwards.
+const NOTIFY_TRADER_ALERTS = false;
 
 let poller = null;
 let inflight = null;
@@ -151,7 +155,8 @@ async function checkPulseTraders() {
 
       if (passes && !traderDone) {
         markTraderNotified(t.mint);
-        const msg = `🚀 <b>Pulse token con traders</b>\n` +
+        if (NOTIFY_TRADER_ALERTS) {
+          const msg = `🚀 <b>Pulse token con traders</b>\n` +
           `Symbol: ${t.symbol || t.mint.slice(0, 8)}\n` +
           (t.name ? `Name: ${t.name}\n` : '') +
           `Address: <code>${t.mint}</code>\n` +
@@ -161,6 +166,7 @@ async function checkPulseTraders() {
           `<a href="https://fomo.family/tokens/solana/${t.mint}">FOMO</a> | ` +
           `<a href="https://gmgn.ai/sol/token/${t.mint}">GMGN</a>`;
         await sendTelegramMessage(msg).catch(() => {});
+        }
       }
 
       // Independent rule: FOMO + Axiom + Pump traders >= 5.
