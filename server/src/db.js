@@ -518,14 +518,6 @@ export function updateDetectedTokenFomo(address, count) {
   stmt.free();
 }
 
-export function updateDetectedTokenKol(address, count) {
-  const d = requireDb();
-  dirty = true;
-  const stmt = d.prepare('UPDATE telegram_detected_tokens SET kol_traders = ? WHERE address = ?');
-  stmt.run([count, address]);
-  stmt.free();
-}
-
 export function updateDetectedTokenCommunity(address, count) {
   const d = requireDb();
   dirty = true;

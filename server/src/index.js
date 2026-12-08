@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomo, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -18,7 +18,7 @@ import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, inva
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
-import { startTelegramClient, fetchFomoTraders, fetchKolTraders, fetchPumpTraders, fetchAxiomTraders } from './services/telegram-client.js';
+import { startTelegramClient, fetchFomoTraders, fetchPumpTraders, fetchAxiomTraders } from './services/telegram-client.js';
 import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
@@ -257,26 +257,20 @@ app.get('/api/tracker/all', async (req, res, next) => {
       }
       if (q?.volume24hUsd != null) updateDetectedTokenVolume(t.address, q.volume24hUsd);
       
-      // Fetch GMGN traders counts (FOMO, KOL, Pump, Axiom) in parallel
+      // Fetch GMGN traders counts (FOMO, Pump, Axiom) in parallel
       let fomoTraders = t.fomoTraders || 0;
-      let kolTraders = t.kolTraders || 0;
       let pumpTraders = t.pumpTraders || 0;
       let axiomTraders = t.axiomTraders || 0;
-      if (fomoTraders < 1 || kolTraders < 1 || pumpTraders < 1 || axiomTraders < 1) {
+      if (fomoTraders < 1 || pumpTraders < 1 || axiomTraders < 1) {
         try {
-          const [fomoRes, kolRes, pumpRes, axiomRes] = await Promise.all([
+          const [fomoRes, pumpRes, axiomRes] = await Promise.all([
             fetchFomoTraders(t.address),
-            fetchKolTraders(t.address),
             fetchPumpTraders(t.address),
             fetchAxiomTraders(t.address),
           ]);
           if (fomoRes) {
             fomoTraders = fomoRes.count || 0;
             updateDetectedTokenFomo(t.address, fomoTraders);
-          }
-          if (kolRes) {
-            kolTraders = kolRes.count || 0;
-            updateDetectedTokenKol(t.address, kolTraders);
           }
           if (pumpRes) {
             pumpTraders = pumpRes.count || 0;
@@ -309,7 +303,6 @@ app.get('/api/tracker/all', async (req, res, next) => {
         createdAt: createdAt || t.createdAt,
         ageMinutes,
         fomoTraders,
-        kolTraders,
         pumpTraders,
         axiomTraders,
         stale: !q,
@@ -666,27 +659,23 @@ async function main() {
 
         // Check if token passes filters (age <= 120min, traders only: callouts are gone)
         const cfg = getTrackerConfig();
+        // FOMO/Pump/Axiom se refrescan aquí y se reusan en la regla de 5+ de esta
+        // misma pasada (antes cada token se consultaba dos veces por tick).
+        let fomoTraders = t.fomoTraders || 0;
+        let pumpTraders = t.pumpTraders || 0;
+        let axiomTraders = t.axiomTraders || 0;
+        let tradersRefreshed = false;
         if (ageMinutes != null && ageMinutes <= 120) {
-          // Fetch GMGN traders counts (FOMO, KOL, Pump, Axiom) in parallel
-          let fomoTraders = t.fomoTraders || 0;
-          let kolTraders = t.kolTraders || 0;
-          let pumpTraders = t.pumpTraders || 0;
-          let axiomTraders = t.axiomTraders || 0;
-          if (fomoTraders < cfg.traderFomoMin || kolTraders < 1 || pumpTraders < 1 || axiomTraders < cfg.traderAxiomMin) {
+          if (fomoTraders < cfg.traderFomoMin || pumpTraders < 1 || axiomTraders < cfg.traderAxiomMin) {
             try {
-              const [fomoRes, kolRes, pumpRes, axiomRes] = await Promise.all([
+              const [fomoRes, pumpRes, axiomRes] = await Promise.all([
                 fetchFomoTraders(t.address),
-                fetchKolTraders(t.address),
                 fetchPumpTraders(t.address),
                 fetchAxiomTraders(t.address),
               ]);
               if (fomoRes) {
                 fomoTraders = fomoRes.count || 0;
                 updateDetectedTokenFomo(t.address, fomoTraders);
-              }
-              if (kolRes) {
-                kolTraders = kolRes.count || 0;
-                updateDetectedTokenKol(t.address, kolTraders);
               }
               if (pumpRes) {
                 pumpTraders = pumpRes.count || 0;
@@ -696,6 +685,7 @@ async function main() {
                 axiomTraders = axiomRes.count || 0;
                 updateDetectedTokenAxiomTraders(t.address, axiomTraders);
               }
+              tradersRefreshed = true;
             } catch (err) {
               console.error('[tracker-bg] GMGN traders fetch failed:', err.message);
             }
@@ -706,10 +696,11 @@ async function main() {
         // One alert per token when FOMO + Pump + Axiom traders reach the total,
         // even if the token never passes the filter or already fired the other alert.
         if (!tracker5TradersStore.get(t.address)) {
-          let f = t.fomoTraders || 0;
-          let p = t.pumpTraders || 0;
-          let a = t.axiomTraders || 0;
-          if (f + a + Math.min(p, TRACKER_PUMP_TRADERS_CAP) < TRACKER_FIVE_TRADERS_MIN) {
+          let f = fomoTraders;
+          let p = pumpTraders;
+          let a = axiomTraders;
+          // Si el bloque de arriba ya refrescó los contadores, no se consulta de nuevo.
+          if (!tradersRefreshed && f + a + Math.min(p, TRACKER_PUMP_TRADERS_CAP) < TRACKER_FIVE_TRADERS_MIN) {
             try {
               const [fomoRes, pumpRes, axiomRes] = await Promise.all([
                 fetchFomoTraders(t.address),

@@ -17,7 +17,7 @@ import { TelegramClient } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
 import { NewMessage } from 'teleproto/events';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { saveTelegramMessage, saveDetectedToken, addDetectedChannelMention, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
+import { saveTelegramMessage, saveDetectedToken, addDetectedChannelMention, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
 import { TELEGRAM_SESSION_PATH as SESSION_PATH } from '../data-dir.js';
@@ -261,38 +261,6 @@ export async function fetchFomoTraders(address, { useProxy = false } = {}) {
 }
 
 /**
- * Fetch KOL (Key Opinion Leader) count from GMGN API.
- * Returns { count } or null on failure.
- */
-export async function fetchKolTraders(address, { useProxy = false } = {}) {
-  try {
-    const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=kol&limit=100`;
-    const resp = await gmgnGet(url, { useProxy });
-    if (resp.status !== 200) {
-      console.warn(`[telegram-client] GMGN KOL fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
-      return null;
-    }
-    const data = await resp.json();
-
-    if (data.code !== 0 || !data.data?.trades) return null;
-
-    // Count unique KOL wallets
-    const kols = new Set();
-    for (const group of data.data.trades) {
-      for (const trade of (group.trades || [])) {
-        if (trade.buy_count > 0 && trade.name) {
-          kols.add(trade.wallet_address);
-        }
-      }
-    }
-    return { count: kols.size };
-  } catch (err) {
-    console.warn(formatGmgnError(err, address));
-    return null;
-  }
-}
-
-/**
  * Fetch community callouts count from GMGN API (klines with community callouts).
  * Returns { count } or null on failure.
  */
@@ -432,15 +400,15 @@ async function fetchTokenInfo(address, messageRecord) {
     }
 
     // Fetch all GMGN filters in parallel
-    const [fomoRes, kolRes, pumpRes, axiomTradersRes] = await Promise.all([
+    const [fomoRes, pumpRes, axiomTradersRes] = await Promise.all([
       fetchFomoTraders(address),
-      fetchKolTraders(address),
       fetchPumpTraders(address),
       fetchAxiomTraders(address),
     ]);
 
     const fomoTraders = fomoRes?.count || 0;
-    const kolTraders = kolRes?.count || 0;
+    // KOL ya no se consulta: el campo queda en 0 en las detecciones nuevas.
+    const kolTraders = 0;
     const pumpTraders = pumpRes?.count || 0;
     const axiomTraders = axiomTradersRes?.count || 0;
     // Callouts ya no se consultan: los campos quedan en 0 en las detecciones nuevas.
@@ -482,7 +450,7 @@ async function fetchTokenInfo(address, messageRecord) {
     };
 
     saveDetectedToken(detected);
-    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | FOMO:${fomoTraders} KOL:${kolTraders} Pump:${pumpTraders} AxiomT:${axiomTraders}`);
+    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | FOMO:${fomoTraders} Pump:${pumpTraders} AxiomT:${axiomTraders}`);
 
     // DISABLED: notificaciones de pestaña Telegram desactivadas
     // if (!isTelegramTokenNotified(address)) {
