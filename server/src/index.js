@@ -265,10 +265,10 @@ app.get('/api/tracker/all', async (req, res, next) => {
       if (fomoTraders < 1 || kolTraders < 1 || pumpTraders < 1 || axiomTraders < 1) {
         try {
           const [fomoRes, kolRes, pumpRes, axiomRes] = await Promise.all([
-            fetchFomoTraders(t.address),
-            fetchKolTraders(t.address),
-            fetchPumpTraders(t.address),
-            fetchAxiomTraders(t.address),
+            fetchFomoTraders(t.address, { useProxy: true }),
+            fetchKolTraders(t.address, { useProxy: true }),
+            fetchPumpTraders(t.address, { useProxy: true }),
+            fetchAxiomTraders(t.address, { useProxy: true }),
           ]);
           if (fomoRes) {
             fomoTraders = fomoRes.count || 0;
@@ -394,10 +394,10 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
       if (fomoTraders < 1 || kolTraders < 1 || pumpTraders < 1 || axiomTraders < 1) {
         try {
           const [fomoRes, kolRes, pumpRes, axiomRes] = await Promise.all([
-            fetchFomoTraders(t.address),
-            fetchKolTraders(t.address),
-            fetchPumpTraders(t.address),
-            fetchAxiomTraders(t.address),
+            fetchFomoTraders(t.address, { useProxy: true }),
+            fetchKolTraders(t.address, { useProxy: true }),
+            fetchPumpTraders(t.address, { useProxy: true }),
+            fetchAxiomTraders(t.address, { useProxy: true }),
           ]);
           if (fomoRes) {
             fomoTraders = fomoRes.count || 0;
@@ -820,7 +820,7 @@ async function main() {
           let calloutAxiom = t.calloutAxiom || 0;
           if (calloutFomo < cfg.calloutFomoMin || calloutAxiom < cfg.calloutAxiomMin) {
             try {
-              const counts = await fetchCallouts(t.address);
+              const counts = await fetchCallouts(t.address, { useProxy: true });
               if (counts) {
                 updateDetectedTokenCallouts(t.address, counts);
                 calloutFomo = counts.fomo || 0;
@@ -839,10 +839,10 @@ async function main() {
           if (fomoTraders < cfg.traderFomoMin || kolTraders < 1 || pumpTraders < 1 || axiomTraders < cfg.traderAxiomMin) {
             try {
               const [fomoRes, kolRes, pumpRes, axiomRes] = await Promise.all([
-                fetchFomoTraders(t.address),
-                fetchKolTraders(t.address),
-                fetchPumpTraders(t.address),
-                fetchAxiomTraders(t.address),
+                fetchFomoTraders(t.address, { useProxy: true }),
+                fetchKolTraders(t.address, { useProxy: true }),
+                fetchPumpTraders(t.address, { useProxy: true }),
+                fetchAxiomTraders(t.address, { useProxy: true }),
               ]);
               if (fomoRes) {
                 fomoTraders = fomoRes.count || 0;
@@ -899,9 +899,9 @@ async function main() {
           if (f + a + Math.min(p, TRACKER_PUMP_TRADERS_CAP) < TRACKER_FIVE_TRADERS_MIN) {
             try {
               const [fomoRes, pumpRes, axiomRes] = await Promise.all([
-                fetchFomoTraders(t.address),
-                fetchPumpTraders(t.address),
-                fetchAxiomTraders(t.address),
+                fetchFomoTraders(t.address, { useProxy: true }),
+                fetchPumpTraders(t.address, { useProxy: true }),
+                fetchAxiomTraders(t.address, { useProxy: true }),
               ]);
               if (fomoRes) {
                 f = fomoRes.count || 0;

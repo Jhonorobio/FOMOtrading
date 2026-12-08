@@ -21,6 +21,7 @@ import { saveTelegramMessage, saveDetectedToken, addDetectedChannelMention, upda
 import { fetchQuote } from '../market-data.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
 import { TELEGRAM_SESSION_PATH as SESSION_PATH } from '../data-dir.js';
+import { getActiveProxyUrl } from '../http-client.js';
 
 let client = null;
 let connected = false;
@@ -43,6 +44,46 @@ async function getGmgnCycleTLS() {
     gmgnCycleTLS = await initCycleTLS();
   }
   return gmgnCycleTLS;
+}
+
+/* ---------------- GMGN: proxy opcional por llamada ---------------- */
+
+// Las llamadas de Tracker pueden salir por proxy (GMGN_PROXY_URL, o el proxy
+// compartido de Ajustes/entorno); las de Pulse van siempre directas.
+function gmgnProxyUrl() {
+  const own = (process.env.GMGN_PROXY_URL || '').trim();
+  return own || getActiveProxyUrl() || '';
+}
+
+// Proxy primero; si el túnel mismo falla (status 0 o error de pasarela) se
+// reintenta una vez en directo. Un 429/403 de GMGN NO se reintenta: es la
+// respuesta real del destino, no un proxy roto.
+async function gmgnGet(url, { useProxy = false } = {}) {
+  const proxy = useProxy ? gmgnProxyUrl() : '';
+  if (proxy) {
+    try {
+      const resp = await gmgnRequest(url, proxy);
+      if (resp.status !== 0 && resp.status !== 502 && resp.status !== 503 && resp.status !== 504) return resp;
+      console.warn(`[telegram-client] GMGN proxy falló (HTTP ${resp.status}), se reintenta directo`);
+    } catch (err) {
+      console.warn(`[telegram-client] GMGN proxy error (${err.message?.slice(0, 80)}), se reintenta directo`);
+    }
+  }
+  return gmgnRequest(url, '');
+}
+
+async function gmgnRequest(url, proxy) {
+  const client = await getGmgnCycleTLS();
+  const options = {
+    client: 'chrome131',
+    headers: {
+      'Accept': 'application/json, text/plain, */*',
+      'Referer': 'https://gmgn.ai/',
+      'Origin': 'https://gmgn.ai',
+    },
+  };
+  if (proxy) options.proxy = proxy;
+  return client(url, options, 'GET');
 }
 
 function loadSession() {
@@ -191,18 +232,10 @@ async function fetchAxiomCallouts(address) {
 /**
  * Fetch FOMO traders count from GMGN API (buyers > $500 in last 30s).
  */
-export async function fetchFomoTraders(address) {
+export async function fetchFomoTraders(address, { useProxy = false } = {}) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_fomo&min_amount_usd=500&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
-      headers: {
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': 'https://gmgn.ai/',
-        'Origin': 'https://gmgn.ai',
-      },
-    }, 'GET');
+    const resp = await gmgnGet(url, { useProxy });
     if (resp.status !== 200) {
       console.warn(`[telegram-client] GMGN FOMO fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
@@ -231,18 +264,10 @@ export async function fetchFomoTraders(address) {
  * Fetch KOL (Key Opinion Leader) count from GMGN API.
  * Returns { count } or null on failure.
  */
-export async function fetchKolTraders(address) {
+export async function fetchKolTraders(address, { useProxy = false } = {}) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=kol&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
-      headers: {
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': 'https://gmgn.ai/',
-        'Origin': 'https://gmgn.ai',
-      },
-    }, 'GET');
+    const resp = await gmgnGet(url, { useProxy });
     if (resp.status !== 200) {
       console.warn(`[telegram-client] GMGN KOL fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
@@ -313,18 +338,10 @@ async function fetchCommunityCallouts(address) {
  * Fetch PUMP traders count from GMGN API (buyers > $500 on PumpFun in last 30s).
  * Returns { count } or null on failure.
  */
-export async function fetchPumpTraders(address) {
+export async function fetchPumpTraders(address, { useProxy = false } = {}) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_pumpfun&min_amount_usd=500&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
-      headers: {
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': 'https://gmgn.ai/',
-        'Origin': 'https://gmgn.ai',
-      },
-    }, 'GET');
+    const resp = await gmgnGet(url, { useProxy });
     if (resp.status !== 200) {
       console.warn(`[telegram-client] GMGN PUMP fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
@@ -353,18 +370,10 @@ export async function fetchPumpTraders(address) {
  * Fetch Axiom traders count from GMGN API (buyers > $500 on Axiom in last 30s).
  * Returns { count } or null on failure.
  */
-export async function fetchAxiomTraders(address) {
+export async function fetchAxiomTraders(address, { useProxy = false } = {}) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_axiom&min_amount_usd=500&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
-      headers: {
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': 'https://gmgn.ai/',
-        'Origin': 'https://gmgn.ai',
-      },
-    }, 'GET');
+    const resp = await gmgnGet(url, { useProxy });
     if (resp.status !== 200) {
       console.warn(`[telegram-client] GMGN Axiom traders fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
@@ -393,18 +402,10 @@ export async function fetchAxiomTraders(address) {
  * Fetch callout counts per platform from GMGN API (excludes gmgn platform).
  * Returns { fomo, pump, axiom, twitter } counts or null on failure.
  */
-export async function fetchCallouts(address) {
+export async function fetchCallouts(address, { useProxy = false } = {}) {
   try {
-    const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=fomo,axiom,twitter&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
-      headers: {
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': 'https://gmgn.ai/',
-        'Origin': 'https://gmgn.ai',
-      },
-    }, 'GET');
+    const resp = await gmgnGet(url, { useProxy });
     if (resp.status !== 200) {
       console.warn(`[telegram-client] GMGN callouts fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
       return null;
