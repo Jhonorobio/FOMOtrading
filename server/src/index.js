@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, updateDetectedTokenVolume, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, getDetectedChannelsByAddress, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -18,7 +18,7 @@ import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, inva
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
-import { startTelegramClient, fetchCallouts, fetchFomoTraders, fetchKolTraders, fetchPumpTraders, fetchAxiomTraders } from './services/telegram-client.js';
+import { startTelegramClient, fetchFomoTraders, fetchKolTraders, fetchPumpTraders, fetchAxiomTraders } from './services/telegram-client.js';
 import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
@@ -316,154 +316,6 @@ app.get('/api/tracker/all', async (req, res, next) => {
       };
     });
     const tokens = (await Promise.all(tokenPromises)).filter(Boolean);
-
-    /* DISABLED_TEMP: remove tracker notification from telegram endpoint
-    for (const t of tokens) {
-      if (!isTrackerTokenNotified(t.address)) {
-        const msg = `ðŸ”” <b>Token filtrado en Tracker</b>\n` +
-          `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
-          (t.name ? `Name: ${t.name}\n` : '') +
-          `Address: <code>${t.address}</code>\n` +
-          `MK: ${formatMarketCap(t.marketCapUsd)} | Vol24h: ${formatMarketCap(t.volume24hUsd)} | Age: ${t.ageMinutes != null ? t.ageMinutes + 'm' : 'â€”'}\n` +
-          `FOMO: ${t.calloutFomo || 0} | Axiom: ${t.calloutAxiom || 0} | KOL: ${t.kolTraders || 0} | Pump: ${t.pumpTraders || 0}\n` +
-          `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
-          `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-        sendTelegramMessage(msg).then((ok) => {
-          if (ok) markTrackerTokenNotified(t.address);
-        }).catch(() => {});
-      }
-    }
-    */
-
-    res.json({ tokens, count: tokens.length });
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.get('/api/tracker/filtered', async (req, res, next) => {
-  try {
-    const limit = Number(req.query.limit) || 50;
-    const offset = Number(req.query.offset) || 0;
-    const detected = getTrackedTokens(true); // already filtered tracked tokens
-
-    const addresses = [...new Set(detected.map((t) => t.address).filter(Boolean))];
-    let quoteMap = {};
-    if (addresses.length > 0) {
-      try {
-        quoteMap = await fetchQuotesBatch(addresses);
-      } catch (err) {
-        console.error('[api/tracker/filtered] quote fetch failed:', err.message);
-      }
-    }
-
-    const tokenPromises = detected.map(async (t) => {
-      const q = quoteMap[t.address];
-      const liveMc = q?.marketCapUsd ?? t.marketCapUsd ?? null;
-      // Delete if MC < $5,000
-      if (liveMc != null && liveMc < 5000) {
-        deleteDetectedTokenByAddress(t.address);
-        console.log(`[api/tracker/filtered] Deleted ${t.symbol || t.address.slice(0, 8)}: MC $${liveMc} < $5,000`);
-        return null;
-      }
-      const entryMc = t.entryMarketCapUsd ?? t.marketCapUsd ?? null;
-      let highestMc = t.highestMarketCapUsd ?? entryMc;
-      if (liveMc && liveMc > (highestMc || 0)) {
-        highestMc = liveMc;
-        updateDetectedTokenHighestMc(t.address, highestMc);
-      }
-      if (q?.volume24hUsd != null) updateDetectedTokenVolume(t.address, q.volume24hUsd);
-           const createdAt = q?.createdAt || t.createdAt || null;
-      let ageMinutes = t.ageMinutes ?? null;
-      if (createdAt) {
-        const createdMs = new Date(createdAt).getTime();
-        if (Number.isFinite(createdMs) && createdMs > 0) {
-          ageMinutes = Math.round((Date.now() - createdMs) / 60000);
-        }
-      }
-      // Filter: age <= 300 min (5h) AND (callouts FOMO >= cfg.calloutFomoMin AND Axiom >= cfg.calloutAxiomMin AND traders FOMO >= cfg.traderFomoMin AND Axiom >= cfg.traderAxiomMin)
-      const cfg = getTrackerConfig();
-      if (ageMinutes != null && ageMinutes > 300) return null;
-      if ((t.calloutFomo || 0) < cfg.calloutFomoMin || (t.calloutAxiom || 0) < cfg.calloutAxiomMin || (t.fomoTraders || 0) < cfg.traderFomoMin || (t.axiomTraders || 0) < cfg.traderAxiomMin) return null;
-
-      // Fetch GMGN traders counts (FOMO, KOL, Pump, Axiom) in parallel
-      let fomoTraders = t.fomoTraders || 0;
-      let kolTraders = t.kolTraders || 0;
-      let pumpTraders = t.pumpTraders || 0;
-      let axiomTraders = t.axiomTraders || 0;
-      if (fomoTraders < 1 || kolTraders < 1 || pumpTraders < 1 || axiomTraders < 1) {
-        try {
-          const [fomoRes, kolRes, pumpRes, axiomRes] = await Promise.all([
-            fetchFomoTraders(t.address),
-            fetchKolTraders(t.address),
-            fetchPumpTraders(t.address),
-            fetchAxiomTraders(t.address),
-          ]);
-          if (fomoRes) {
-            fomoTraders = fomoRes.count || 0;
-            updateDetectedTokenFomo(t.address, fomoTraders);
-          }
-          if (kolRes) {
-            kolTraders = kolRes.count || 0;
-            updateDetectedTokenKol(t.address, kolTraders);
-          }
-          if (pumpRes) {
-            pumpTraders = pumpRes.count || 0;
-            updateDetectedTokenPump(t.address, pumpTraders);
-          }
-          if (axiomRes) {
-            axiomTraders = axiomRes.count || 0;
-            updateDetectedTokenAxiomTraders(t.address, axiomTraders);
-          }
-        } catch (err) {
-          console.error('[api/tracker/filtered] GMGN traders fetch failed:', err.message);
-        }
-      }
-
-      let mcChangePct = null;
-      if (entryMc && highestMc && entryMc > 0) {
-        mcChangePct = ((highestMc - entryMc) / entryMc) * 100;
-      }
-      return {
-        ...t,
-        priceUsd: q?.priceUsd ?? t.priceUsd ?? null,
-        marketCapUsd: liveMc,
-        entryMarketCapUsd: entryMc,
-        highestMarketCapUsd: highestMc,
-        mcChangePct,
-        symbol: q?.symbol ?? t.symbol ?? null,
-        name: q?.name ?? t.name ?? null,
-        logo: q?.imageUrl ?? t.logo ?? null,
-        volume24hUsd: q?.volume24hUsd ?? t.volume24hUsd ?? null,
-        createdAt: createdAt || t.createdAt,
-        ageMinutes,
-        graduatedAt: t.graduatedAt,
-        fomoTraders,
-        kolTraders,
-        pumpTraders,
-        axiomTraders,
-        stale: !q,
-      };
-    });
-    const tokens = (await Promise.all(tokenPromises)).filter(Boolean);
-
-    // Send Telegram notification for newly filtered tokens in tracker
-    for (const t of tokens) {
-      if (!isTrackerTokenNotified(t.address)) {
-        const msg = `🔔 <b>Token filtrado en Tracker</b>\n` +
-          `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
-          (t.name ? `Name: ${t.name}\n` : '') +
-          `Address: <code>${t.address}</code>\n` +
-          `MK: ${formatMarketCap(t.marketCapUsd)} | Age: ${t.ageMinutes != null ? t.ageMinutes + 'm' : 'â€”'}\n` +
-          trackerChannelsLine(t.address) +
-          `Callouts: F${t.calloutFomo || 0} A${t.calloutAxiom || 0} | Traders: F${t.fomoTraders || 0} A${t.axiomTraders || 0} KOL${t.kolTraders || 0} Pump${t.pumpTraders || 0}\n` +
-          `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
-          `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-        sendTelegramMessage(msg).then((ok) => {
-          if (ok) markTrackerTokenNotified(t.address);
-        }).catch(() => {});
-      }
-    }
 
     res.json({ tokens, count: tokens.length });
   } catch (err) {
@@ -767,7 +619,7 @@ async function main() {
   startPulseMigratedPoller();
 
   // Tracker background job: check tracked tokens for filter criteria every 10s
-  // When a token passes filters (age <= 120min, MC >= $5k, callouts FOMO>=cfg.calloutFomoMin AND Axiom>=cfg.calloutAxiomMin, traders FOMO>=cfg.traderFomoMin AND Axiom>=cfg.traderAxiomMin),
+  // Refreshes the GMGN trader counters of tracked tokens every 10s (gated by the cfg thresholds) and fires the 5-traders alert. The old "filtered" mode was removed.
   // mark it as filtered and send a Telegram notification.
   const TRACKED_CHANNELS = ['2270552242', '2589360530'];
   async function trackerBackgroundJob() {
@@ -812,25 +664,9 @@ async function main() {
           continue;
         }
 
-        // Check if token passes filters (age <= 120min, callouts + traders)
+        // Check if token passes filters (age <= 120min, traders only: callouts are gone)
         const cfg = getTrackerConfig();
         if (ageMinutes != null && ageMinutes <= 120) {
-          // Re-fetch callouts if needed
-          let calloutFomo = t.calloutFomo || 0;
-          let calloutAxiom = t.calloutAxiom || 0;
-          if (calloutFomo < cfg.calloutFomoMin || calloutAxiom < cfg.calloutAxiomMin) {
-            try {
-              const counts = await fetchCallouts(t.address);
-              if (counts) {
-                updateDetectedTokenCallouts(t.address, counts);
-                calloutFomo = counts.fomo || 0;
-                calloutAxiom = counts.axiom || 0;
-              }
-            } catch (err) {
-              console.error('[tracker-bg] callout fetch failed:', err.message);
-            }
-          }
-
           // Fetch GMGN traders counts (FOMO, KOL, Pump, Axiom) in parallel
           let fomoTraders = t.fomoTraders || 0;
           let kolTraders = t.kolTraders || 0;
@@ -862,29 +698,6 @@ async function main() {
               }
             } catch (err) {
               console.error('[tracker-bg] GMGN traders fetch failed:', err.message);
-            }
-          }
-
-          // Filter: callouts FOMO >= cfg.calloutFomoMin AND Axiom >= cfg.calloutAxiomMin AND traders FOMO >= cfg.traderFomoMin AND Axiom >= cfg.traderAxiomMin
-          if (calloutFomo >= cfg.calloutFomoMin && calloutAxiom >= cfg.calloutAxiomMin && fomoTraders >= cfg.traderFomoMin && axiomTraders >= cfg.traderAxiomMin) {
-            // Mark as filtered
-            markTokenFiltered(t.address);
-            console.log(`[tracker-bg] Token filtered: ${t.symbol || t.address.slice(0, 8)} (Callouts F:${calloutFomo} A:${calloutAxiom}, Traders F:${fomoTraders} A:${axiomTraders}, KOL:${kolTraders} Pump:${pumpTraders})`);
-
-            // Send Telegram notification (dedup 24h)
-            if (!isTrackerTokenNotified(t.address)) {
-              const msg = `🔔 <b>Token filtrado en Tracker</b>\n` +
-                `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
-                (t.name ? `Name: ${t.name}\n` : '') +
-                `Address: <code>${t.address}</code>\n` +
-                `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Vol24h: ${formatMarketCap(q?.volume24hUsd ?? t.volume24hUsd)} | Age: ${ageMinutes}m\n` +
-                trackerChannelsLine(t.address) +
-                `Callouts: F${calloutFomo} A${calloutAxiom} | Traders: F${fomoTraders} A${axiomTraders} KOL${kolTraders} Pump${pumpTraders}\n` +
-                `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
-                `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-              sendTelegramMessage(msg).then((ok) => {
-                if (ok) markTrackerTokenNotified(t.address);
-              }).catch(() => {});
             }
           }
         }

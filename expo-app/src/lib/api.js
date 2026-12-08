@@ -114,11 +114,6 @@ export const api = {
     const q = qs.toString();
     return request(`/api/tracker/all${q ? `?${q}` : ''}`, { anonymous: true });
   },
-  trackerFiltered: (params = {}) => {
-    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));
-    const q = qs.toString();
-    return request(`/api/tracker/filtered${q ? `?${q}` : ''}`, { anonymous: true });
-  },
   trackerConfig: () => request('/api/tracker/config'),
   setTrackerConfig: (config) => request('/api/tracker/config', { method: 'PUT', body: config }),
   photonGrads: () => request('/api/photon-grads', { anonymous: true }),

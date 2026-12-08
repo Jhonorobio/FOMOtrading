@@ -1,5 +1,4 @@
-// Tracker feed — shows monitored tokens from specific Telegram channels.
-// Mode: 'all' (all monitored) | 'filtered' (only those passing filters)
+// Tracker feed — shows the tokens monitored on the tracked Telegram channels.
 import { useEffect, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, ScrollView, ActivityIndicator, Linking, Clipboard } from 'react-native';
 import { router } from 'expo-router';
@@ -24,7 +23,7 @@ function formatTime(ts) {
     d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
 }
 
-export default function TrackerFeed({ mode = 'all' }) {
+export default function TrackerFeed() {
   const [tokens, setTokens] = useState(null);
   const [error, setError] = useState('');
   const [copyMsg, setCopyMsg] = useState(null); // { address, time }
@@ -34,7 +33,7 @@ export default function TrackerFeed({ mode = 'all' }) {
     let timer;
     const tick = async () => {
       try {
-        const d = mode === 'filtered' ? await api.trackerFiltered() : await api.trackerAll();
+        const d = await api.trackerAll();
         if (!alive) return;
         setTokens(d.tokens ?? []);
         setError('');
@@ -49,7 +48,7 @@ export default function TrackerFeed({ mode = 'all' }) {
       alive = false;
       if (timer) clearTimeout(timer);
     };
-  }, [mode]);
+  }, []);
 
   const list = (tokens || []).slice().sort((a, b) => (b.detectedAt || 0) - (a.detectedAt || 0));
 
@@ -71,7 +70,7 @@ export default function TrackerFeed({ mode = 'all' }) {
     } catch {}
   };
 
-  const title = mode === 'filtered' ? 'Filtrados' : 'Todos los monitoreados';
+  const title = 'Todos los monitoreados';
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={k.scroll}>
@@ -93,9 +92,7 @@ export default function TrackerFeed({ mode = 'all' }) {
         <View style={k.empty}>
           <Text style={k.emptyTitle}>Sin tokens</Text>
           <Text style={k.emptySub}>
-            {mode === 'filtered'
-              ? 'Ningún token cumple los filtros todavía (MC >= $5k, edad <= 5h, FOMO >= 8 o Axiom >= 5)'
-              : 'Esperando tokens de los canales monitoreados...'}
+            Esperando tokens de los canales monitoreados...
           </Text>
         </View>
       )}

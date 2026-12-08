@@ -167,10 +167,6 @@ const SCHEMA = `
     notified_at INTEGER NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS notified_tracker_tokens (
-    address TEXT PRIMARY KEY,
-    notified_at INTEGER NOT NULL
-  );
   CREATE INDEX IF NOT EXISTS idx_tg_detected_chat ON telegram_detected_tokens(chat_id);
   CREATE INDEX IF NOT EXISTS idx_tg_detected_date ON telegram_detected_tokens(detected_at DESC);
 `;
@@ -592,14 +588,6 @@ export function updateDetectedTokenHighestMc(address, highestMc) {
   stmt.free();
 }
 
-export function markTokenFiltered(address) {
-  const d = requireDb();
-  dirty = true;
-  const stmt = d.prepare('UPDATE telegram_detected_tokens SET filtered = 1, filtered_at = ? WHERE address = ?');
-  stmt.run([Date.now(), address]);
-  stmt.free();
-}
-
 export function getTrackedTokens(filtered = null) {
   let sql = 'SELECT * FROM telegram_detected_tokens WHERE tracked = 1';
   if (filtered === true) sql += ' AND filtered = 1';
@@ -737,32 +725,6 @@ export function markTelegramTokenNotified(address) {
   const d = requireDb();
   dirty = true;
   const stmt = d.prepare('INSERT OR REPLACE INTO notified_telegram_tokens (address, notified_at) VALUES (?, ?)');
-  stmt.run([address, Date.now()]);
-  stmt.free();
-}
-
-// ---------------- notified tracker tokens (dedup notifications for tracker filtered) ----------------
-
-const TRACKER_NOTIFY_TTL_MS = 24 * 60 * 60 * 1000; // 1 day
-
-export function isTrackerTokenNotified(address) {
-  const row = get('SELECT notified_at FROM notified_tracker_tokens WHERE address = ?', [address]);
-  if (!row) return false;
-  if (Date.now() - row.notified_at > TRACKER_NOTIFY_TTL_MS) {
-    const d = requireDb();
-    const stmt = d.prepare('DELETE FROM notified_tracker_tokens WHERE address = ?');
-    stmt.run([address]);
-    stmt.free();
-    dirty = true;
-    return false;
-  }
-  return true;
-}
-
-export function markTrackerTokenNotified(address) {
-  const d = requireDb();
-  dirty = true;
-  const stmt = d.prepare('INSERT OR REPLACE INTO notified_tracker_tokens (address, notified_at) VALUES (?, ?)');
   stmt.run([address, Date.now()]);
   stmt.free();
 }

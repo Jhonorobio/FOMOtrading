@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { router } from 'expo-router';
 import { View, Text, TextInput, Pressable, StyleSheet, ScrollView } from 'react-native';
 import { Screen, Seg, Box, Notice } from '../../../components/ui';
 import TrackerFeed from '../../../components/TrackerFeed';
@@ -8,8 +7,7 @@ import { C } from '../../../lib/theme';
 
 export default function TrackerScreen() {
   const [tab, setTab] = useState('all');
-  const [config, setConfig] = useState(null);
-  const [draft, setDraft] = useState({ calloutFomoMin: 2, calloutAxiomMin: 2, traderFomoMin: 1, traderAxiomMin: 1 });
+  const [draft, setDraft] = useState({ traderFomoMin: 1, traderAxiomMin: 1 });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState(null); // { kind, text }
@@ -17,13 +15,11 @@ export default function TrackerScreen() {
   const loadConfig = async () => {
     try {
       const data = await api.trackerConfig();
-      const c = data?.config ?? { calloutFomoMin: 2, calloutAxiomMin: 2, traderFomoMin: 1, traderAxiomMin: 1 };
-      setConfig(c);
-      setDraft({ ...c });
+      const c = data?.config ?? { traderFomoMin: 1, traderAxiomMin: 1 };
+      setDraft({ traderFomoMin: c.traderFomoMin ?? 1, traderAxiomMin: c.traderAxiomMin ?? 1 });
     } catch (err) {
       console.error('[tracker] load config failed:', err.message);
-      setConfig({ calloutFomoMin: 2, calloutAxiomMin: 2, traderFomoMin: 1, traderAxiomMin: 1 });
-      setDraft({ calloutFomoMin: 2, calloutAxiomMin: 2, traderFomoMin: 1, traderAxiomMin: 1 });
+      setDraft({ traderFomoMin: 1, traderAxiomMin: 1 });
     } finally {
       setLoading(false);
     }
@@ -36,13 +32,10 @@ export default function TrackerScreen() {
   async function saveConfig() {
     setSaving(true);
     try {
-      const data = await api.setTrackerConfig({
-        calloutFomoMin: Number(draft.calloutFomoMin),
-        calloutAxiomMin: Number(draft.calloutAxiomMin),
+      await api.setTrackerConfig({
         traderFomoMin: Number(draft.traderFomoMin),
         traderAxiomMin: Number(draft.traderAxiomMin),
       });
-      setConfig(data?.config ?? draft);
       setMsg({ kind: 'ok', text: 'Configuración guardada' });
       setTimeout(() => setMsg(null), 3000);
     } catch (err) {
@@ -52,8 +45,6 @@ export default function TrackerScreen() {
       setSaving(false);
     }
   }
-
-  const c = config ?? draft;
 
   return (
     <Screen title="Tracker" right={!loading ? (
@@ -66,7 +57,6 @@ export default function TrackerScreen() {
           <Seg
             options={[
               { value: 'all', label: 'Todos' },
-              { value: 'filtered', label: 'Filtrados' },
               { value: 'config', label: 'Config' },
             ]}
             value={tab}
@@ -78,36 +68,13 @@ export default function TrackerScreen() {
           <Notice kind={msg.kind} text={msg.text} />
         )}
 
-        {tab === 'all' && <TrackerFeed mode="all" />}
-        {tab === 'filtered' && <TrackerFeed mode="filtered" />}
+        {tab === 'all' && <TrackerFeed />}
 
         {tab === 'config' && (
           <View style={styles.configSection}>
             <Box>
-              <Text style={styles.sectionTitle}>Filtros del Tracker</Text>
-              <Text style={styles.sectionSub}>Estos valores se usan para decidir si un token pasa a &apos;Filtrados&apos;</Text>
-
-              <View style={styles.inputRow}>
-                <Text style={styles.inputLabel}>Callouts FOMO mín:</Text>
-                <TextInput
-                  style={styles.input}
-                  value={String(draft.calloutFomoMin ?? '')}
-                  onChangeText={(t) => setDraft({ ...draft, calloutFomoMin: t })}
-                  keyboardType="numeric"
-                  placeholder="2"
-                />
-              </View>
-
-              <View style={styles.inputRow}>
-                <Text style={styles.inputLabel}>Callouts Axiom mín:</Text>
-                <TextInput
-                  style={styles.input}
-                  value={String(draft.calloutAxiomMin ?? '')}
-                  onChangeText={(t) => setDraft({ ...draft, calloutAxiomMin: t })}
-                  keyboardType="numeric"
-                  placeholder="2"
-                />
-              </View>
+              <Text style={styles.sectionTitle}>Refresco del Tracker</Text>
+              <Text style={styles.sectionSub}>Cada cuánto el servidor vuelve a consultar los contadores de traders. La alerta de 5+ traders es fija.</Text>
 
               <View style={styles.inputRow}>
                 <Text style={styles.inputLabel}>Traders FOMO mín:</Text>

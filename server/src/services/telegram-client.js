@@ -399,56 +399,6 @@ export async function fetchAxiomTraders(address, { useProxy = false } = {}) {
 }
 
 /**
- * Fetch callout counts per platform from GMGN API (excludes gmgn platform).
- * Returns { fomo, pump, axiom, twitter } counts or null on failure.
- */
-export async function fetchCallouts(address, { useProxy = false } = {}) {
-  try {
-    const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=fomo,axiom,twitter&limit=100`;
-    const resp = await gmgnGet(url, { useProxy });
-    if (resp.status !== 200) {
-      console.warn(`[telegram-client] GMGN callouts fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
-      return null;
-    }
-    const data = await resp.json();
-
-    if (data.code !== 0 || !data.data?.list) return null;
-
-    // Count unique users per platform
-    const fomoUsers = new Set();
-    const axiomUsers = new Set();
-    const twitter1kUsers = new Set();
-    const twitter10kUsers = new Set();
-
-    for (const c of data.data.list) {
-      const platform = (c.platform || '').toLowerCase();
-      const author = c.author || {};
-      const userId = author.id || author.wallet || '';
-      const followers = author.followers || 0;
-
-      if (platform === 'fomo' && userId) {
-        fomoUsers.add(userId);
-      } else if (platform === 'axiom' && userId) {
-        axiomUsers.add(userId);
-      } else if (platform === 'twitter' && userId) {
-        if (followers >= 1000 && followers < 10000) twitter1kUsers.add(userId);
-        if (followers >= 10000) twitter10kUsers.add(userId);
-      }
-    }
-
-    return {
-      fomo: fomoUsers.size,
-      axiom: axiomUsers.size,
-      twitter: twitter1kUsers.size,
-      twitter10k: twitter10kUsers.size,
-    };
-  } catch (err) {
-    console.warn(formatGmgnError(err, address));
-    return null;
-  }
-}
-
-/**
  * Fetch token info from telemetry.io and save to DB.
  */
 async function fetchTokenInfo(address, messageRecord) {
@@ -482,22 +432,22 @@ async function fetchTokenInfo(address, messageRecord) {
     }
 
     // Fetch all GMGN filters in parallel
-    const [fomoRes, kolRes, pumpRes, axiomTradersRes, calloutsRes] = await Promise.all([
+    const [fomoRes, kolRes, pumpRes, axiomTradersRes] = await Promise.all([
       fetchFomoTraders(address),
       fetchKolTraders(address),
       fetchPumpTraders(address),
       fetchAxiomTraders(address),
-      fetchCallouts(address),
     ]);
 
     const fomoTraders = fomoRes?.count || 0;
     const kolTraders = kolRes?.count || 0;
     const pumpTraders = pumpRes?.count || 0;
     const axiomTraders = axiomTradersRes?.count || 0;
-    const calloutFomo = calloutsRes?.fomo || 0;
-    const calloutAxiom = calloutsRes?.axiom || 0;
-    const calloutTwitter = calloutsRes?.twitter || 0;
-    const calloutTwitter10k = calloutsRes?.twitter10k || 0;
+    // Callouts ya no se consultan: los campos quedan en 0 en las detecciones nuevas.
+    const calloutFomo = 0;
+    const calloutAxiom = 0;
+    const calloutTwitter = 0;
+    const calloutTwitter10k = 0;
 
     // No callout-based rejection: all tokens that pass market cap + age filters are saved
     // Callout filters are re-checked every 2s in the endpoint
@@ -532,7 +482,7 @@ async function fetchTokenInfo(address, messageRecord) {
     };
 
     saveDetectedToken(detected);
-    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | FOMO:${fomoTraders} KOL:${kolTraders} Pump:${pumpTraders} AxiomT:${axiomTraders} Callouts(f:${calloutFomo} a:${calloutAxiom} t:${calloutTwitter})`);
+    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | FOMO:${fomoTraders} KOL:${kolTraders} Pump:${pumpTraders} AxiomT:${axiomTraders}`);
 
     // DISABLED: notificaciones de pestaña Telegram desactivadas
     // if (!isTelegramTokenNotified(address)) {
