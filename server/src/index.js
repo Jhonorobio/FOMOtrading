@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, updateDetectedTokenVolume, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenCallouts, updateDetectedTokenVolume, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTrackerTokenNotified, markTrackerTokenNotified, getTrackedTokens, getDetectedChannelsByAddress, markTokenFiltered, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -19,7 +19,7 @@ import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
 import { startTelegramClient, fetchCallouts, fetchFomoTraders, fetchKolTraders, fetchPumpTraders, fetchAxiomTraders } from './services/telegram-client.js';
-import { sendTelegramMessage, formatMarketCap } from './telegram.js';
+import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
   getPulseMigratedConfig, setPulseMigratedConfig, getPulseMigratedStatus, getPulseMigratedStates,
@@ -73,6 +73,13 @@ function getTrackerConfig() {
     traderFomoMin: Number.isFinite(Number(stored.traderFomoMin)) ? Number(stored.traderFomoMin) : DEFAULT_TRACKER_CONFIG.traderFomoMin,
     traderAxiomMin: Number.isFinite(Number(stored.traderAxiomMin)) ? Number(stored.traderAxiomMin) : DEFAULT_TRACKER_CONFIG.traderAxiomMin,
   };
+}
+
+/** Line for tracker notifications: the channels that mentioned this token address. */
+function trackerChannelsLine(address) {
+  const channels = getDetectedChannelsByAddress(address);
+  if (!channels.length) return '';
+  return `Canales: ${channels.map(escapeHtml).join(', ')}\n`;
 }
 
 const app = express();
@@ -448,6 +455,7 @@ app.get('/api/tracker/filtered', async (req, res, next) => {
           (t.name ? `Name: ${t.name}\n` : '') +
           `Address: <code>${t.address}</code>\n` +
           `MK: ${formatMarketCap(t.marketCapUsd)} | Age: ${t.ageMinutes != null ? t.ageMinutes + 'm' : 'â€”'}\n` +
+          trackerChannelsLine(t.address) +
           `Callouts: F${t.calloutFomo || 0} A${t.calloutAxiom || 0} | Traders: F${t.fomoTraders || 0} A${t.axiomTraders || 0} KOL${t.kolTraders || 0} Pump${t.pumpTraders || 0}\n` +
           `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
           `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
@@ -870,6 +878,7 @@ async function main() {
                 (t.name ? `Name: ${t.name}\n` : '') +
                 `Address: <code>${t.address}</code>\n` +
                 `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Vol24h: ${formatMarketCap(q?.volume24hUsd ?? t.volume24hUsd)} | Age: ${ageMinutes}m\n` +
+                trackerChannelsLine(t.address) +
                 `Callouts: F${calloutFomo} A${calloutAxiom} | Traders: F${fomoTraders} A${axiomTraders} KOL${kolTraders} Pump${pumpTraders}\n` +
                 `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
                 `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
@@ -918,6 +927,7 @@ async function main() {
               (t.name ? `Name: ${t.name}\n` : '') +
               `Address: <code>${t.address}</code>\n` +
               `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
+              trackerChannelsLine(t.address) +
               `Traders: FOMO ${f} | Axiom ${a} | Pump ${p} (máx 2) — total ${total}\n` +
               `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
               `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;

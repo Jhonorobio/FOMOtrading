@@ -56,3 +56,12 @@ export function graduateMessage(t, title = 'Nuevo token en Graduados') {
     `<a href="https://fomo.family/tokens/${t.chainId}/${t.address}">FOMO</a> | ` +
     `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
 }
+
+/** Text goes inside parse_mode: 'HTML' messages, so escape the bits that come from outside. */
+export function escapeHtml(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}

@@ -130,6 +130,7 @@ const SCHEMA = `
     message_id TEXT NOT NULL,
     chat_id TEXT NOT NULL,
     chat_title TEXT,
+    chat_titles TEXT,
     address TEXT NOT NULL,
     symbol TEXT,
     name TEXT,
@@ -299,6 +300,10 @@ function migrate() {
     if (!colNames('telegram_detected_tokens').includes('highest_market_cap_usd')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN highest_market_cap_usd REAL');
     }
+    // Acumula los títulos de los canales que mencionaron cada dirección (JSON array).
+    if (!colNames('telegram_detected_tokens').includes('chat_titles')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN chat_titles TEXT');
+    }
   }
 }
 
@@ -396,18 +401,42 @@ export function saveTelegramMessage(msg) {
   stmt.free();
 }
 
+// Títulos de los canales que mencionaron una dirección. Se guardan como JSON array
+// (más reciente primero) porque cada mención actualiza la misma fila; el título
+// suelto (chat_title) queda como respaldo para las filas previas a la columna.
+const MAX_CHAT_TITLES = 10;
+
+function parseChatTitles(json, fallback) {
+  let list = [];
+  try {
+    const parsed = JSON.parse(json || '[]');
+    if (Array.isArray(parsed)) list = parsed.filter((x) => typeof x === 'string' && x.trim());
+  } catch {
+    /* columna vacía o inválida: se usa el respaldo */
+  }
+  if (!list.length && fallback) list = [String(fallback)];
+  return list;
+}
+
+function mergeChatTitles(existingJson, title) {
+  const list = parseChatTitles(existingJson, null);
+  const clean = String(title || '').trim();
+  if (clean && !list.includes(clean)) list.unshift(clean);
+  return JSON.stringify(list.slice(0, MAX_CHAT_TITLES));
+}
+
 export function saveDetectedToken(t) {
   const d = requireDb();
   dirty = true;
 
   // Check if this address already exists (keep first detection, update data)
-  const existing = get('SELECT id, detected_at FROM telegram_detected_tokens WHERE address = ? ORDER BY detected_at ASC LIMIT 1', [t.address]);
+  const existing = get('SELECT id, detected_at, chat_titles FROM telegram_detected_tokens WHERE address = ? ORDER BY detected_at ASC LIMIT 1', [t.address]);
 
   if (existing) {
     // Update existing row with fresh telemetry data, but keep original detected_at and entry_market_cap_usd
     // Also update highest_market_cap_usd only if new value is higher (high water mark)
     const stmt = d.prepare(
-      'UPDATE telegram_detected_tokens SET chat_id = ?, chat_title = ?, symbol = ?, name = ?, market_cap_usd = ?, price_usd = ?, volume_24h_usd = ?, logo = ?, age_minutes = ?, created_at = ?, fomo_holders = COALESCE(?, fomo_holders), callout_fomo = ?, callout_axiom = ?, callout_twitter = ?, callout_twitter_10k = ?, tracked = ?, entry_market_cap_usd = COALESCE(entry_market_cap_usd, ?), highest_market_cap_usd = CASE WHEN highest_market_cap_usd IS NULL OR ? > highest_market_cap_usd THEN ? ELSE highest_market_cap_usd END, graduated_at = ? WHERE id = ?'
+      'UPDATE telegram_detected_tokens SET chat_id = ?, chat_title = ?, symbol = ?, name = ?, market_cap_usd = ?, price_usd = ?, volume_24h_usd = ?, logo = ?, age_minutes = ?, created_at = ?, fomo_holders = COALESCE(?, fomo_holders), callout_fomo = ?, callout_axiom = ?, callout_twitter = ?, callout_twitter_10k = ?, tracked = ?, entry_market_cap_usd = COALESCE(entry_market_cap_usd, ?), highest_market_cap_usd = CASE WHEN highest_market_cap_usd IS NULL OR ? > highest_market_cap_usd THEN ? ELSE highest_market_cap_usd END, graduated_at = ?, chat_titles = ? WHERE id = ?'
     );
     stmt.run([
       t.chatId,
@@ -430,6 +459,7 @@ export function saveDetectedToken(t) {
       t.marketCapUsd ?? null, // for CASE comparison
       t.marketCapUsd ?? null, // for CASE assignment
       t.graduatedAt ?? null,
+      mergeChatTitles(existing.chat_titles, t.chatTitle),
       existing.id,
     ]);
     stmt.free();
@@ -438,13 +468,14 @@ export function saveDetectedToken(t) {
 
   // New token: insert
   const stmt = d.prepare(
-    'INSERT INTO telegram_detected_tokens (id, message_id, chat_id, chat_title, address, symbol, name, market_cap_usd, price_usd, volume_24h_usd, logo, axiom_callouts, axiom_callers, fomo_traders, kol_traders, community_callouts, pump_traders, axiom_traders, fomo_holders, callout_fomo, callout_axiom, callout_twitter, callout_twitter_10k, age_minutes, created_at, entry_market_cap_usd, highest_market_cap_usd, tracked, graduated_at, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO telegram_detected_tokens (id, message_id, chat_id, chat_title, chat_titles, address, symbol, name, market_cap_usd, price_usd, volume_24h_usd, logo, axiom_callouts, axiom_callers, fomo_traders, kol_traders, community_callouts, pump_traders, axiom_traders, fomo_holders, callout_fomo, callout_axiom, callout_twitter, callout_twitter_10k, age_minutes, created_at, entry_market_cap_usd, highest_market_cap_usd, tracked, graduated_at, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   stmt.run([
     t.id,
     t.messageId,
     t.chatId,
     t.chatTitle || null,
+    mergeChatTitles(null, t.chatTitle),
     t.address,
     t.symbol || null,
     t.name || null,
@@ -580,6 +611,7 @@ export function getTrackedTokens(filtered = null) {
     messageId: r.message_id,
     chatId: r.chat_id,
     chatTitle: r.chat_title,
+    chatTitles: parseChatTitles(r.chat_titles, r.chat_title),
     address: r.address,
     symbol: r.symbol,
     name: r.name,
@@ -609,6 +641,49 @@ export function getTrackedTokens(filtered = null) {
     graduatedAt: r.graduated_at,
     detectedAt: r.detected_at,
   }));
+}
+
+// Channels that mentioned this address. The table keeps one row per message, so
+// the same address can arrive from several channels; returns their titles
+// (chat_id as fallback), most recent first, without duplicates.
+// Records that a monitored channel (tracked or not) mentioned this address, so the
+// tracker notifications can list every channel. Only touches addresses the tracker
+// already knows about: it never creates tracker entries and never spends API calls.
+export function addDetectedChannelMention(address, chatId, chatTitle) {
+  const label = String(chatTitle || chatId || '').trim();
+  if (!address || !label) return false;
+  const row = get(
+    'SELECT chat_title, chat_titles FROM telegram_detected_tokens WHERE address = ? ORDER BY detected_at ASC LIMIT 1',
+    [address]
+  );
+  if (!row) return false; // dirección desconocida para el tracker: no se crea nada
+  // Si la fila aún no tiene acumulado, se siembra con el canal que la detectó.
+  const base = parseChatTitles(row.chat_titles, row.chat_title);
+  const merged = mergeChatTitles(JSON.stringify(base), label);
+  if (merged === String(row.chat_titles || '')) return false; // el canal ya estaba: sin escritura
+  const d = requireDb();
+  dirty = true;
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET chat_titles = ? WHERE address = ?');
+  stmt.run([merged, address]);
+  stmt.free();
+  return true;
+}
+
+export function getDetectedChannelsByAddress(address) {
+  const rows = all(
+    'SELECT chat_id, chat_title, chat_titles, detected_at FROM telegram_detected_tokens WHERE address = ? ORDER BY detected_at DESC',
+    [address]
+  );
+  const seen = new Set();
+  const out = [];
+  for (const r of rows) {
+    for (const title of parseChatTitles(r.chat_titles, r.chat_title)) {
+      if (!title || seen.has(title)) continue;
+      seen.add(title);
+      out.push(title);
+    }
+  }
+  return out;
 }
 
 export function deleteTrackedTokensBelowMc(minMc) {

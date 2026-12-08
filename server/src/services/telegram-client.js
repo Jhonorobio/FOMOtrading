@@ -17,7 +17,7 @@ import { TelegramClient } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
 import { NewMessage } from 'teleproto/events';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { saveTelegramMessage, saveDetectedToken, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
+import { saveTelegramMessage, saveDetectedToken, addDetectedChannelMention, updateDetectedTokenAxiom, updateDetectedTokenFomo, updateDetectedTokenKol, updateDetectedTokenCommunity, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
 import { TELEGRAM_SESSION_PATH as SESSION_PATH } from '../data-dir.js';
@@ -726,11 +726,19 @@ export async function startTelegramClient() {
         const addresses = extractSolanaAddresses(text);
         if (addresses.length > 0) {
           console.log(`[telegram-client] Detected ${addresses.length} address(es) in message`);
+          const fromTrackedChannel = TRACKED_CHANNELS.includes(String(chatId).replace(/^-100/, ''));
           for (const address of addresses) {
-            // Fetch token info from telemetry (async, don't block)
-            fetchTokenInfo(address, record).catch((err) => {
-              console.error('[telegram-client] Failed to fetch token info for', address, err.message);
-            });
+            if (fromTrackedChannel) {
+              // Fetch token info from telemetry (async, don't block)
+              fetchTokenInfo(address, record).catch((err) => {
+                console.error('[telegram-client] Failed to fetch token info for', address, err.message);
+              });
+            } else {
+              // Canal monitoreado pero no-tracked: solo registra que mencionó la
+              // dirección (alimenta la línea "Canales:" de las notificaciones de
+              // Tracker). Sin fetch, sin entrada nueva en el tracker.
+              addDetectedChannelMention(address, chatId, chatTitle);
+            }
           }
         }
       } catch (err) {
