@@ -4,7 +4,7 @@
 // (same conditions as Photon Graduados: Axiom >= 2 OR FOMO >= 2 OR Pump >= 3).
 import { JsonStore } from './json-store.js';
 import { sendTelegramMessage, formatMarketCap } from './telegram.js';
-import { fetchFomoTraders, fetchAxiomTraders, fetchPumpTraders } from './services/telegram-client.js';
+import { fetchAxiomTraders } from './services/telegram-client.js';
 
 const PULSE_URL =
   'https://pulse-production.trenchers.ai/pulse/migrated?limit=60&age_max=24000&holders_min=300&pro_min=200&mcap_min=30000';
@@ -17,10 +17,6 @@ const seenStore = new JsonStore('pulse_migrated_seen');        // dedup new-toke
 const traderNotifierStore = new JsonStore('pulse_migrated_trader_notified'); // dedup trader alerts
 const fiveTradersStore = new JsonStore('pulse_migrated_5traders_notified');   // dedup 5-traders alerts
 
-// Independent rule: notify once when FOMO + Axiom + Pump traders reach this total.
-const FIVE_TRADERS_MIN = 5;
-// Pump traders only count up to this cap toward the 5-traders total.
-const PUMP_TRADERS_CAP = 2;
 // Independent alert when Axiom traders reach this count.
 const AXIOM_TRADERS_MIN = 4;
 // The "Nuevo token en Pulse Migrated" alert is OFF: the feed lists dozens of tokens
@@ -140,36 +136,8 @@ async function checkPulseTraders() {
     if (traderDone && fiveDone) continue;
 
     try {
-      const [fomoRes, axiomRes, pumpRes] = await Promise.all([
-        fetchFomoTraders(t.mint),
-        fetchAxiomTraders(t.mint),
-        fetchPumpTraders(t.mint),
-      ]);
-      const fomoTraders = fomoRes?.count || 0;
-      const axiomTraders = axiomRes?.count || 0;
-      const pumpTraders = pumpRes?.count || 0;
-      const pumpCounted = Math.min(pumpTraders, PUMP_TRADERS_CAP);
-      const total = fomoTraders + axiomTraders + pumpCounted;
-
-      // Same conditions as Photon Graduados:
-      // Axiom >= 2 OR FOMO >= 2 OR Pump >= 3
-      const passes = (axiomTraders >= 2) || (fomoTraders >= 2) || (pumpTraders >= 3);
-
-      if (passes && !traderDone) {
-        markTraderNotified(t.mint);
-        if (NOTIFY_TRADER_ALERTS) {
-          const msg = `🚀 <b>Pulse token con traders</b>\n` +
-          `Symbol: ${t.symbol || t.mint.slice(0, 8)}\n` +
-          (t.name ? `Name: ${t.name}\n` : '') +
-          `Address: <code>${t.mint}</code>\n` +
-          `MC: ${formatMarketCap(t.market_cap_usd || 0)} | Holders: ${t.holder_count || 0}\n` +
-          `Traders: FOMO ${fomoTraders} | Axiom ${axiomTraders} | Pump ${pumpTraders}\n` +
-          `Migrated: ${minsAgo(t.migrated_at) != null ? minsAgo(t.migrated_at) + 'm ago' : 'unknown'}\n` +
-          `<a href="https://fomo.family/tokens/solana/${t.mint}">FOMO</a> | ` +
-          `<a href="https://gmgn.ai/sol/token/${t.mint}">GMGN</a>`;
-        await sendTelegramMessage(msg).catch(() => {});
-        }
-      }
+      const axiomTradersRes = await fetchAxiomTraders(t.mint);
+      const axiomTraders = axiomTradersRes?.count || 0;
 
       // Independent rule: Axiom traders >= 4.
       if (axiomTraders >= AXIOM_TRADERS_MIN && !fiveDone) {

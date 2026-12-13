@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomo, updateDetectedTokenPump, updateDetectedTokenAxiomTraders, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenAxiomTraders, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -18,7 +18,7 @@ import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, inva
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
-import { startTelegramClient, fetchFomoTraders, fetchPumpTraders, fetchAxiomTraders } from './services/telegram-client.js';
+import { startTelegramClient, fetchAxiomTraders } from './services/telegram-client.js';
 import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
@@ -255,33 +255,11 @@ app.get('/api/tracker/all', async (req, res, next) => {
       }
       if (q?.volume24hUsd != null) updateDetectedTokenVolume(t.address, q.volume24hUsd);
       
-      // Fetch GMGN traders counts (FOMO, Pump, Axiom) in parallel
-      let fomoTraders = t.fomoTraders || 0;
-      let pumpTraders = t.pumpTraders || 0;
-      let axiomTraders = t.axiomTraders || 0;
-      if (fomoTraders < 1 || pumpTraders < 1 || axiomTraders < 1) {
-        try {
-          const [fomoRes, pumpRes, axiomRes] = await Promise.all([
-            fetchFomoTraders(t.address),
-            fetchPumpTraders(t.address),
-            fetchAxiomTraders(t.address),
-          ]);
-          if (fomoRes) {
-            fomoTraders = fomoRes.count || 0;
-            updateDetectedTokenFomo(t.address, fomoTraders);
-          }
-          if (pumpRes) {
-            pumpTraders = pumpRes.count || 0;
-            updateDetectedTokenPump(t.address, pumpTraders);
-          }
-          if (axiomRes) {
-            axiomTraders = axiomRes.count || 0;
-            updateDetectedTokenAxiomTraders(t.address, axiomTraders);
-          }
-        } catch (err) {
-          console.error('[api/tracker/all] GMGN traders fetch failed:', err.message);
-        }
-      }
+      // GMGN traders counts are refreshed by the background job; this endpoint
+      // only reads stored values (no GMGN calls here).
+      const fomoTraders = t.fomoTraders || 0;
+      const pumpTraders = t.pumpTraders || 0;
+      const axiomTraders = t.axiomTraders || 0;
 
       let mcChangePct = null;
       if (entryMc && highestMc && entryMc > 0) {
@@ -659,33 +637,21 @@ async function main() {
         const cfg = getTrackerConfig();
         // FOMO/Pump/Axiom se refrescan aquí y se reusan en la regla de 5+ de esta
         // misma pasada (antes cada token se consultaba dos veces por tick).
-        let fomoTraders = t.fomoTraders || 0;
-        let pumpTraders = t.pumpTraders || 0;
         let axiomTraders = t.axiomTraders || 0;
         let tradersRefreshed = false;
         if (ageMinutes != null && ageMinutes <= 120) {
-          if (fomoTraders < cfg.traderFomoMin || pumpTraders < 1 || axiomTraders < cfg.traderAxiomMin) {
+          if (axiomTraders < AXIOM_TRADERS_MIN) {
             try {
-              const [fomoRes, pumpRes, axiomRes] = await Promise.all([
-                fetchFomoTraders(t.address),
-                fetchPumpTraders(t.address),
+              const [axiomRes] = await Promise.all([
                 fetchAxiomTraders(t.address),
               ]);
-              if (fomoRes) {
-                fomoTraders = fomoRes.count || 0;
-                updateDetectedTokenFomo(t.address, fomoTraders);
-              }
-              if (pumpRes) {
-                pumpTraders = pumpRes.count || 0;
-                updateDetectedTokenPump(t.address, pumpTraders);
-              }
               if (axiomRes) {
                 axiomTraders = axiomRes.count || 0;
                 updateDetectedTokenAxiomTraders(t.address, axiomTraders);
               }
               tradersRefreshed = true;
             } catch (err) {
-              console.error('[tracker-bg] GMGN traders fetch failed:', err.message);
+              console.error('[tracker-bg] axiom traders fetch failed:', err.message);
             }
           }
         }
