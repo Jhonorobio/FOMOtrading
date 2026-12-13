@@ -21,6 +21,8 @@ const fiveTradersStore = new JsonStore('pulse_migrated_5traders_notified');   //
 const FIVE_TRADERS_MIN = 5;
 // Pump traders only count up to this cap toward the 5-traders total.
 const PUMP_TRADERS_CAP = 2;
+// Independent alert when Axiom traders reach this count.
+const AXIOM_TRADERS_MIN = 4;
 // The "Nuevo token en Pulse Migrated" alert is OFF: the feed lists dozens of tokens
 // and it flooded the chat. Tokens are still marked as seen while it is off, so
 // flipping this to true only alerts for tokens that appear after that moment.
@@ -169,15 +171,15 @@ async function checkPulseTraders() {
         }
       }
 
-      // Independent rule: FOMO + Axiom + Pump traders >= 5.
-      if (total >= FIVE_TRADERS_MIN && !fiveDone) {
-        markFiveTradersNotified(t.mint, total);
-        const msg = `📣 <b>PULSE · Token con ${FIVE_TRADERS_MIN}+ traders</b>\n` +
+      // Independent rule: Axiom traders >= 4.
+      if (axiomTraders >= AXIOM_TRADERS_MIN && !fiveDone) {
+        markFiveTradersNotified(t.mint, axiomTraders);
+        const msg = `📣 <b>PULSE · Token con ${AXIOM_TRADERS_MIN}+ traders Axiom</b>\n` +
           `Symbol: ${t.symbol || t.mint.slice(0, 8)}\n` +
           (t.name ? `Name: ${t.name}\n` : '') +
           `Address: <code>${t.mint}</code>\n` +
           `MC: ${formatMarketCap(t.market_cap_usd || 0)} | Holders: ${t.holder_count || 0}\n` +
-          `Traders: FOMO ${fomoTraders} | Axiom ${axiomTraders} | Pump ${pumpTraders} (máx 2) — total ${total}\n` +
+          `Traders: Axiom ${axiomTraders}\n` +
           `Migrated: ${minsAgo(t.migrated_at) != null ? minsAgo(t.migrated_at) + 'm ago' : 'unknown'}\n` +
           `<a href="https://fomo.family/tokens/solana/${t.mint}">FOMO</a> | ` +
           `<a href="https://gmgn.ai/sol/token/${t.mint}">GMGN</a>`;

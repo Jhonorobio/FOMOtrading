@@ -55,10 +55,8 @@ const trackerConfigStore = new JsonStore('tracker_config');
 // Dedup for the independent "5 traders total" alert (FOMO + Pump + Axiom >= 5).
 // Separate from the filtered-token dedup so one token can fire both alerts.
 const tracker5TradersStore = new JsonStore('tracker_5traders_notified');
-// FOMO + Pump + Axiom traders needed to fire the alert.
-const TRACKER_FIVE_TRADERS_MIN = 5;
-// Pump traders only count up to this cap toward the 5-traders total.
-const TRACKER_PUMP_TRADERS_CAP = 2;
+// Axiom traders needed to fire the alert.
+const AXIOM_TRADERS_MIN = 4;
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
   calloutAxiomMin: 2,
@@ -696,48 +694,34 @@ async function main() {
         // One alert per token when FOMO + Pump + Axiom traders reach the total,
         // even if the token never passes the filter or already fired the other alert.
         if (!tracker5TradersStore.get(t.address)) {
-          let f = fomoTraders;
-          let p = pumpTraders;
           let a = axiomTraders;
           // Si el bloque de arriba ya refrescó los contadores, no se consulta de nuevo.
-          if (!tradersRefreshed && f + a + Math.min(p, TRACKER_PUMP_TRADERS_CAP) < TRACKER_FIVE_TRADERS_MIN) {
+          if (!tradersRefreshed && a < AXIOM_TRADERS_MIN) {
             try {
-              const [fomoRes, pumpRes, axiomRes] = await Promise.all([
-                fetchFomoTraders(t.address),
-                fetchPumpTraders(t.address),
+              const [axiomRes] = await Promise.all([
                 fetchAxiomTraders(t.address),
               ]);
-              if (fomoRes) {
-                f = fomoRes.count || 0;
-                updateDetectedTokenFomo(t.address, f);
-              }
-              if (pumpRes) {
-                p = pumpRes.count || 0;
-                updateDetectedTokenPump(t.address, p);
-              }
               if (axiomRes) {
                 a = axiomRes.count || 0;
                 updateDetectedTokenAxiomTraders(t.address, a);
               }
             } catch (err) {
-              console.error('[tracker-bg] 5-traders fetch failed:', err.message);
+              console.error('[tracker-bg] axiom traders fetch failed:', err.message);
             }
           }
-          const pCounted = Math.min(p, TRACKER_PUMP_TRADERS_CAP);
-          const total = f + a + pCounted;
-          if (total >= TRACKER_FIVE_TRADERS_MIN) {
-            const msg = `📣 <b>TRACKER · Token con ${TRACKER_FIVE_TRADERS_MIN}+ traders</b>\n` +
+          if (a >= AXIOM_TRADERS_MIN) {
+            const msg = `📣 <b>TRACKER · Token con ${AXIOM_TRADERS_MIN}+ traders Axiom</b>\n` +
               `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
               (t.name ? `Name: ${t.name}\n` : '') +
               `Address: <code>${t.address}</code>\n` +
               `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
               trackerChannelsLine(t.address) +
-              `Traders: FOMO ${f} | Axiom ${a} | Pump ${p} (máx 2) — total ${total}\n` +
+              `Traders: Axiom ${a}\n` +
               `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
               `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-            console.log(`[tracker-bg] 5-traders alert: ${t.symbol || t.address.slice(0, 8)} (F:${f} P:${p} A:${a} = ${total})`);
+            console.log(`[tracker-bg] axiom alert: ${t.symbol || t.address.slice(0, 8)} (A:${a})`);
             sendTelegramMessage(msg).then((ok) => {
-              if (ok) tracker5TradersStore.set(t.address, { at: Date.now(), total });
+              if (ok) tracker5TradersStore.set(t.address, { at: Date.now(), total: a });
             }).catch(() => {});
           }
         }
