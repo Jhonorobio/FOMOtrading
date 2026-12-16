@@ -425,87 +425,103 @@ function mergeChatTitles(existingJson, title) {
   return JSON.stringify(list.slice(0, MAX_CHAT_TITLES));
 }
 
+/** Return column names of a table, so INSERT/UPDATE can be built dynamically and
+ *  never mismatch column count vs values (fixes "31 values for 32 columns" errors
+ *  when columns are added via ALTER TABLE). */
+function getTableColumns(tableName) {
+  const d = requireDb();
+  const rows = d.prepare(`PRAGMA table_info(${tableName})`).all();
+  return rows.map((r) => r.name);
+}
+
+/** Build a map of column -> value from the token object, only for columns that exist. */
+function buildColumnMap(t) {
+  return {
+    id: t.id,
+    message_id: t.messageId,
+    chat_id: t.chatId,
+    chat_title: t.chatTitle || null,
+    chat_titles: mergeChatTitles(null, t.chatTitle),
+    address: t.address,
+    symbol: t.symbol || null,
+    name: t.name || null,
+    market_cap_usd: t.marketCapUsd ?? null,
+    price_usd: t.priceUsd ?? null,
+    volume_24h_usd: t.volume24hUsd ?? null,
+    logo: t.logo || null,
+    axiom_callouts: t.axiomCallouts ?? 0,
+    axiom_callers: t.axiomCallers ? JSON.stringify(t.axiomCallers) : null,
+    gmgn_callouts: t.gmgnCallouts ?? 0,
+    fomo_traders: t.fomoTraders ?? 0,
+    kol_traders: t.kolTraders || 0,
+    community_callouts: t.communityCallouts || 0,
+    pump_traders: t.pumpTraders || 0,
+    axiom_traders: t.axiomTraders ?? 0,
+    fomo_holders: t.fomoHolders ?? null,
+    callout_fomo: t.calloutFomo ?? 0,
+    callout_axiom: t.calloutAxiom ?? 0,
+    callout_twitter: t.calloutTwitter ?? 0,
+    callout_twitter_10k: t.calloutTwitter10k ?? 0,
+    age_minutes: t.ageMinutes ?? null,
+    created_at: t.createdAt || null,
+    entry_market_cap_usd: t.marketCapUsd ?? null,
+    highest_market_cap_usd: t.marketCapUsd ?? null,
+    tracked: t.tracked ?? 0,
+    graduated_at: t.graduatedAt ?? null,
+    detected_at: t.detectedAt || Date.now(),
+  };
+}
+
 export function saveDetectedToken(t) {
   const d = requireDb();
   dirty = true;
 
+  const tableColumns = getTableColumns('telegram_detected_tokens');
+  const colMap = buildColumnMap(t);
+  // Only use columns that actually exist in the table
+  const cols = tableColumns.filter((c) => c in colMap);
+  const values = cols.map((c) => colMap[c]);
+  const placeholders = cols.map(() => '?').join(', ');
+
   // Check if this address already exists (keep first detection, update data)
-  const existing = get('SELECT id, detected_at, chat_titles FROM telegram_detected_tokens WHERE address = ? ORDER BY detected_at ASC LIMIT 1', [t.address]);
+  const existing = get(
+    'SELECT id, detected_at, chat_titles FROM telegram_detected_tokens WHERE address = ? ORDER BY detected_at ASC LIMIT 1',
+    [t.address]
+  );
 
   if (existing) {
     // Update existing row with fresh telemetry data, but keep original detected_at and entry_market_cap_usd
     // Also update highest_market_cap_usd only if new value is higher (high water mark)
-    const stmt = d.prepare(
-      'UPDATE telegram_detected_tokens SET chat_id = ?, chat_title = ?, symbol = ?, name = ?, market_cap_usd = ?, price_usd = ?, volume_24h_usd = ?, logo = ?, age_minutes = ?, created_at = ?, fomo_holders = COALESCE(?, fomo_holders), callout_fomo = ?, callout_axiom = ?, callout_twitter = ?, callout_twitter_10k = ?, tracked = ?, entry_market_cap_usd = COALESCE(entry_market_cap_usd, ?), highest_market_cap_usd = CASE WHEN highest_market_cap_usd IS NULL OR ? > highest_market_cap_usd THEN ? ELSE highest_market_cap_usd END, graduated_at = ?, chat_titles = ? WHERE id = ?'
-    );
-    stmt.run([
-      t.chatId,
-      t.chatTitle || null,
-      t.symbol || null,
-      t.name || null,
-      t.marketCapUsd ?? null,
-      t.priceUsd ?? null,
-      t.volume24hUsd ?? null,
-      t.logo || null,
-      t.ageMinutes ?? null,
-      t.createdAt || null,
-      t.fomoHolders ?? null,
-      t.calloutFomo ?? 0,
-      t.calloutAxiom ?? 0,
-      t.calloutTwitter ?? 0,
-      t.calloutTwitter10k ?? 0,
-      t.tracked ?? 0,
-      t.marketCapUsd ?? null, // only set entry if null (first time)
-      t.marketCapUsd ?? null, // for CASE comparison
-      t.marketCapUsd ?? null, // for CASE assignment
-      t.graduatedAt ?? null,
-      mergeChatTitles(existing.chat_titles, t.chatTitle),
-      existing.id,
-    ]);
+    const updateCols = cols.filter((c) => c !== 'id' && c !== 'detected_at' && c !== 'message_id');
+    const specialSql = updateCols
+      .map((c) => {
+        if (c === 'entry_market_cap_usd')
+          return 'entry_market_cap_usd = COALESCE(entry_market_cap_usd, ?)';
+        if (c === 'highest_market_cap_usd')
+          return 'highest_market_cap_usd = CASE WHEN highest_market_cap_usd IS NULL OR ? > highest_market_cap_usd THEN ? ELSE highest_market_cap_usd END';
+        return `${c} = ?`;
+      })
+      .join(', ');
+    // Values for special SQL: entry_market_cap_usd needs 1 param, highest_market_cap_usd needs 2
+    const specialValues = [];
+    for (const c of updateCols) {
+      if (c === 'entry_market_cap_usd') specialValues.push(colMap[c]);
+      else if (c === 'highest_market_cap_usd') specialValues.push(colMap[c], colMap[c]);
+      else specialValues.push(colMap[c]);
+    }
+    const stmt = d.prepare(`UPDATE telegram_detected_tokens SET ${specialSql} WHERE id = ?`);
+    stmt.run([...specialValues, existing.id]);
     stmt.free();
     return;
   }
 
   // New token: insert
-  const stmt = d.prepare(
-    'INSERT INTO telegram_detected_tokens (id, message_id, chat_id, chat_title, chat_titles, address, symbol, name, market_cap_usd, price_usd, volume_24h_usd, logo, axiom_callouts, axiom_callers, gmgn_callouts, fomo_traders, kol_traders, community_callouts, pump_traders, axiom_traders, fomo_holders, callout_fomo, callout_axiom, callout_twitter, callout_twitter_10k, age_minutes, created_at, entry_market_cap_usd, highest_market_cap_usd, tracked, graduated_at, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  );
-  stmt.run([
-    t.id,
-    t.messageId,
-    t.chatId,
-    t.chatTitle || null,
-    mergeChatTitles(null, t.chatTitle),
-    t.address,
-    t.symbol || null,
-    t.name || null,
-    t.marketCapUsd ?? null,
-    t.priceUsd ?? null,
-    t.volume24hUsd ?? null,
-    t.logo || null,
-    t.axiomCallouts ?? 0,
-    t.axiomCallers ? JSON.stringify(t.axiomCallers) : null,
-    t.gmgnCallouts ?? 0,
-    t.fomoTraders ?? 0,
-    t.kolTraders ?? 0,
-    t.communityCallouts ?? 0,
-    t.pumpTraders ?? 0,
-    t.axiomTraders ?? 0,
-    t.fomoHolders ?? null,
-    t.calloutFomo ?? 0,
-    t.calloutAxiom ?? 0,
-    t.calloutTwitter ?? 0,
-    t.calloutTwitter10k ?? 0,
-    t.ageMinutes ?? null,
-    t.createdAt || null,
-    t.marketCapUsd ?? null, // entry_market_cap_usd = market cap at first detection
-    t.marketCapUsd ?? null, // highest_market_cap_usd = starts as entry
-    t.tracked ?? 0,
-    t.graduatedAt ?? null,
-    t.detectedAt || Date.now(),
-  ]);
+  const stmt = d.prepare(`INSERT INTO telegram_detected_tokens (${cols.join(', ')}) VALUES (${placeholders})`);
+  stmt.run(values);
   stmt.free();
 }
+
+
 
 export function updateDetectedTokenAxiom(address, callouts, callers) {
   const d = requireDb();
