@@ -429,8 +429,7 @@ function mergeChatTitles(existingJson, title) {
  *  never mismatch column count vs values (fixes "31 values for 32 columns" errors
  *  when columns are added via ALTER TABLE). */
 function getTableColumns(tableName) {
-  const d = requireDb();
-  const rows = d.prepare(`PRAGMA table_info(${tableName})`).all();
+  const rows = all(`PRAGMA table_info(${tableName})`);
   return rows.map((r) => r.name);
 }
 
