@@ -195,7 +195,7 @@ function formatGmgnError(err, address) {
  * Fetch Axiom callout count from GMGN API.
  * Returns { count, callers } or null on failure.
  */
-async function fetchAxiomCallouts(address) {
+export async function fetchAxiomCallouts(address) {
   try {
     const client = await getGmgnCycleTLS();
     const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=axiom&limit=100`;

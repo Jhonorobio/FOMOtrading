@@ -18,7 +18,7 @@ import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, inva
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
-import { startTelegramClient, fetchAxiomTraders } from './services/telegram-client.js';
+import { startTelegramClient, fetchAxiomTraders, fetchAxiomCallouts } from './services/telegram-client.js';
 import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
@@ -56,7 +56,8 @@ const trackerConfigStore = new JsonStore('tracker_config');
 // Separate from the filtered-token dedup so one token can fire both alerts.
 const tracker5TradersStore = new JsonStore('tracker_5traders_notified');
 // Axiom traders needed to fire the alert.
-const AXIOM_TRADERS_MIN = 4;
+const AXIOM_TRADERS_MIN = 3;
+const AXIOM_CALLOUTS_MIN = 3;
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
   calloutAxiomMin: 2,
@@ -634,61 +635,71 @@ async function main() {
           continue;
         }
 
-        // Check if token passes filters (age <= 120min, traders only: callouts are gone)
+        // Check if token passes filters (age <= 120min, Axiom traders + callouts)
         const cfg = getTrackerConfig();
-        // FOMO/Pump/Axiom se refrescan aquí y se reusan en la regla de 5+ de esta
+        // Axiom traders y callouts se refrescan aquí y se reusan en la regla de esta
         // misma pasada (antes cada token se consultaba dos veces por tick).
         let axiomTraders = t.axiomTraders || 0;
+        let axiomCallouts = t.axiomCallouts || 0;
         let tradersRefreshed = false;
         if (ageMinutes != null && ageMinutes <= 120) {
-          if (axiomTraders < AXIOM_TRADERS_MIN) {
+          if (axiomTraders < AXIOM_TRADERS_MIN || axiomCallouts < AXIOM_CALLOUTS_MIN) {
             try {
-              const [axiomRes] = await Promise.all([
+              const [axiomRes, calloutsRes] = await Promise.all([
                 fetchAxiomTraders(t.address),
+                fetchAxiomCallouts(t.address),
               ]);
               if (axiomRes) {
                 axiomTraders = axiomRes.count || 0;
                 updateDetectedTokenAxiomTraders(t.address, axiomTraders);
               }
+              if (calloutsRes) {
+                axiomCallouts = calloutsRes.count || 0;
+              }
               tradersRefreshed = true;
             } catch (err) {
-              console.error('[tracker-bg] axiom traders fetch failed:', err.message);
+              console.error('[tracker-bg] axiom traders/callouts fetch failed:', err.message);
             }
           }
         }
 
-        // ── 5-traders rule (independent from the filter above) ──
-        // One alert per token when FOMO + Pump + Axiom traders reach the total,
-        // even if the token never passes the filter or already fired the other alert.
+        // ── Axiom >= 3 traders AND >= 3 callouts rule ──
+        // One alert per token when Axiom traders >= 3 AND Axiom callouts >= 3,
+        // even if the token never passes any other filter.
         if (!tracker5TradersStore.get(t.address)) {
           let a = axiomTraders;
+          let c = axiomCallouts;
           // Si el bloque de arriba ya refrescó los contadores, no se consulta de nuevo.
-          if (!tradersRefreshed && a < AXIOM_TRADERS_MIN) {
+          if (!tradersRefreshed && (a < AXIOM_TRADERS_MIN || c < AXIOM_CALLOUTS_MIN)) {
             try {
-              const [axiomRes] = await Promise.all([
+              const [axiomRes, calloutsRes] = await Promise.all([
                 fetchAxiomTraders(t.address),
+                fetchAxiomCallouts(t.address),
               ]);
               if (axiomRes) {
                 a = axiomRes.count || 0;
                 updateDetectedTokenAxiomTraders(t.address, a);
               }
+              if (calloutsRes) {
+                c = calloutsRes.count || 0;
+              }
             } catch (err) {
-              console.error('[tracker-bg] axiom traders fetch failed:', err.message);
+              console.error('[tracker-bg] axiom traders/callouts fetch failed:', err.message);
             }
           }
-          if (a >= AXIOM_TRADERS_MIN) {
-            const msg = `📣 <b>TRACKER · Token con ${AXIOM_TRADERS_MIN}+ traders Axiom</b>\n` +
+          if (a >= AXIOM_TRADERS_MIN && c >= AXIOM_CALLOUTS_MIN) {
+            const msg = `📣 <b>TRACKER · Token con ${AXIOM_TRADERS_MIN}+ traders Axiom y ${AXIOM_CALLOUTS_MIN}+ callouts</b>\n` +
               `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
               (t.name ? `Name: ${t.name}\n` : '') +
               `Address: <code>${t.address}</code>\n` +
               `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
               trackerChannelsLine(t.address) +
-              `Traders: Axiom ${a}\n` +
+              `Axiom traders: ${a} | Axiom callouts: ${c}\n` +
               `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
               `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-            console.log(`[tracker-bg] axiom alert: ${t.symbol || t.address.slice(0, 8)} (A:${a})`);
+            console.log(`[tracker-bg] axiom alert: ${t.symbol || t.address.slice(0, 8)} (A:${a} C:${c})`);
             sendTelegramMessage(msg).then((ok) => {
-              if (ok) tracker5TradersStore.set(t.address, { at: Date.now(), total: a });
+              if (ok) tracker5TradersStore.set(t.address, { at: Date.now(), total: a, callouts: c });
             }).catch(() => {});
           }
         }
