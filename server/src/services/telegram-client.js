@@ -29,6 +29,25 @@ let connecting = false;
 let lastError = null;
 let messageCount = 0;
 
+// Caché en memoria para GMGM: evita consultar el mismo token repetidamente
+// dentro de una ventana corta (evita 429 por rate limit).
+const GMGM_CACHE_TTL_MS = 10 * 1000; // 10 segundos
+const gmgnCache = new Map(); // url => { value, expiry }
+
+function gmgnCacheGet(url) {
+  const entry = gmgnCache.get(url);
+  if (!entry) return null;
+  if (Date.now() > entry.expiry) {
+    gmgnCache.delete(url);
+    return null;
+  }
+  return entry.value;
+}
+
+function gmgnCacheSet(url, value) {
+  gmgnCache.set(url, { value, expiry: Date.now() + GMGM_CACHE_TTL_MS });
+}
+
 // Channels to monitor (empty = all)
 let monitoredChannels = [];
 
@@ -59,17 +78,35 @@ function gmgnProxyUrl() {
 // reintenta una vez en directo. Un 429/403 de GMGN NO se reintenta: es la
 // respuesta real del destino, no un proxy roto.
 async function gmgnGet(url, { useProxy = false } = {}) {
+  // Caché: evitar consultar GMGM por el mismo URL dentro del TTL
+  const cached = gmgnCacheGet(url);
+  if (cached) return cached;
+
+  let result;
   const proxy = useProxy ? gmgnProxyUrl() : '';
   if (proxy) {
     try {
       const resp = await gmgnRequest(url, proxy);
-      if (resp.status !== 0 && resp.status !== 502 && resp.status !== 503 && resp.status !== 504) return resp;
-      console.warn(`[telegram-client] GMGN proxy falló (HTTP ${resp.status}), se reintenta directo`);
+      if (resp.status !== 0 && resp.status !== 502 && resp.status !== 503 && resp.status !== 504) {
+        result = resp;
+      } else {
+        console.warn(`[telegram-client] GMGN proxy falló (HTTP ${resp.status}), se reintenta directo`);
+      }
     } catch (err) {
       console.warn(`[telegram-client] GMGN proxy error (${err.message?.slice(0, 80)}), se reintenta directo`);
     }
   }
-  return gmgnRequest(url, '');
+
+  if (!result) {
+    result = await gmgnRequest(url, '');
+  }
+
+  // Guardar en caché solo respuestas exitosas (200); un 429 no se cachea para reintentar después
+  if (result.status === 200) {
+    gmgnCacheSet(url, result);
+  }
+
+  return result;
 }
 
 async function gmgnRequest(url, proxy) {
