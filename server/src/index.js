@@ -59,6 +59,8 @@ const tracker5TradersStore = new JsonStore('tracker_5traders_notified');
 const AXIOM_TRADERS_MIN = 3;
 const AXIOM_CALLOUTS_MIN = 3;
 const GMGN_CALLOUTS_MIN = 2;
+// Minimum market cap for callout-based tracker alerts (30K USD).
+const MARKET_CAP_MIN = 30000;
 const trackerGmgnCalloutsStore = new JsonStore('tracker_gmgn_callouts_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
@@ -724,8 +726,8 @@ async function main() {
               console.error('[tracker-bg] gmgn callouts fetch failed:', err.message);
             }
           }
-          if (c >= AXIOM_CALLOUTS_MIN && g >= GMGN_CALLOUTS_MIN) {
-            const msg = `🔔 <b>TRACKER · Token con ${AXIOM_CALLOUTS_MIN}+ callouts Axiom y ${GMGN_CALLOUTS_MIN}+ callouts GMGN</b>\n` +
+          if (liveMc != null && liveMc >= MARKET_CAP_MIN && c >= AXIOM_CALLOUTS_MIN && g >= GMGN_CALLOUTS_MIN) {
+            const msg = `🔔 <b>TRACKER · Token con ${AXIOM_CALLOUTS_MIN}+ callouts Axiom y ${GMGN_CALLOUTS_MIN}+ callouts GMGN (MK >= $30K)</b>\n` +
               `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
               (t.name ? `Name: ${t.name}\n` : '') +
               `Address: <code>${t.address}</code>\n` +
