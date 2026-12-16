@@ -18,7 +18,7 @@ import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, inva
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
-import { startTelegramClient, fetchAxiomTraders, fetchAxiomCallouts } from './services/telegram-client.js';
+import { startTelegramClient, fetchAxiomTraders, fetchAxiomCallouts, fetchGmgnCallouts } from './services/telegram-client.js';
 import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
@@ -58,6 +58,8 @@ const tracker5TradersStore = new JsonStore('tracker_5traders_notified');
 // Axiom traders needed to fire the alert.
 const AXIOM_TRADERS_MIN = 3;
 const AXIOM_CALLOUTS_MIN = 3;
+const GMGN_CALLOUTS_MIN = 2;
+const trackerGmgnCalloutsStore = new JsonStore('tracker_gmgn_callouts_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
   calloutAxiomMin: 2,
@@ -700,6 +702,41 @@ async function main() {
             console.log(`[tracker-bg] axiom alert: ${t.symbol || t.address.slice(0, 8)} (A:${a} C:${c})`);
             sendTelegramMessage(msg).then((ok) => {
               if (ok) tracker5TradersStore.set(t.address, { at: Date.now(), total: a, callouts: c });
+            }).catch(() => {});
+          }
+        }
+
+        // ── Axiom >= 3 callouts AND GMGN >= 2 callouts rule ──
+        // One alert per token when Axiom callouts >= 3 AND GMGN callouts >= 2,
+        // even if the token never passes any other filter.
+        if (!trackerGmgnCalloutsStore.get(t.address)) {
+          let c = axiomCallouts;
+          let g = t.gmgnCallouts || 0;
+          // Si ya sabemos que axiomCallouts >= 3 pero no tenemos gmgnCallouts, consultar GMGN
+          if (c >= AXIOM_CALLOUTS_MIN && g < GMGN_CALLOUTS_MIN) {
+            try {
+              const gmgnRes = await fetchGmgnCallouts(t.address);
+              if (gmgnRes) {
+                g = gmgnRes.count || 0;
+                updateDetectedTokenGmgnCallouts(t.address, g);
+              }
+            } catch (err) {
+              console.error('[tracker-bg] gmgn callouts fetch failed:', err.message);
+            }
+          }
+          if (c >= AXIOM_CALLOUTS_MIN && g >= GMGN_CALLOUTS_MIN) {
+            const msg = `🔔 <b>TRACKER · Token con ${AXIOM_CALLOUTS_MIN}+ callouts Axiom y ${GMGN_CALLOUTS_MIN}+ callouts GMGN</b>\n` +
+              `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+              (t.name ? `Name: ${t.name}\n` : '') +
+              `Address: <code>${t.address}</code>\n` +
+              `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
+              trackerChannelsLine(t.address) +
+              `Axiom callouts: ${c} | GMGN callouts: ${g}\n` +
+              `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+              `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
+            console.log(`[tracker-bg] axiom+gmgn callouts alert: ${t.symbol || t.address.slice(0, 8)} (Axiom C:${c} GMGN C:${g})`);
+            sendTelegramMessage(msg).then((ok) => {
+              if (ok) trackerGmgnCalloutsStore.set(t.address, { at: Date.now(), axiomCallouts: c, gmgnCallouts: g });
             }).catch(() => {});
           }
         }

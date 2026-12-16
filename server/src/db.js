@@ -140,6 +140,7 @@ const SCHEMA = `
     logo TEXT,
     axiom_callouts INTEGER DEFAULT 0,
     axiom_callers TEXT,
+    gmgn_callouts INTEGER DEFAULT 0,
     callout_fomo INTEGER DEFAULT 0,
     callout_axiom INTEGER DEFAULT 0,
     callout_twitter INTEGER DEFAULT 0,
@@ -221,6 +222,9 @@ function migrate() {
     }
     if (!colNames('telegram_detected_tokens').includes('axiom_callers')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN axiom_callers TEXT');
+    }
+    if (!colNames('telegram_detected_tokens').includes('gmgn_callouts')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN gmgn_callouts INTEGER DEFAULT 0');
     }
     if (!colNames('telegram_detected_tokens').includes('fomo_traders')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN fomo_traders INTEGER DEFAULT 0');
@@ -464,7 +468,7 @@ export function saveDetectedToken(t) {
 
   // New token: insert
   const stmt = d.prepare(
-    'INSERT INTO telegram_detected_tokens (id, message_id, chat_id, chat_title, chat_titles, address, symbol, name, market_cap_usd, price_usd, volume_24h_usd, logo, axiom_callouts, axiom_callers, fomo_traders, kol_traders, community_callouts, pump_traders, axiom_traders, fomo_holders, callout_fomo, callout_axiom, callout_twitter, callout_twitter_10k, age_minutes, created_at, entry_market_cap_usd, highest_market_cap_usd, tracked, graduated_at, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO telegram_detected_tokens (id, message_id, chat_id, chat_title, chat_titles, address, symbol, name, market_cap_usd, price_usd, volume_24h_usd, logo, axiom_callouts, axiom_callers, gmgn_callouts, fomo_traders, kol_traders, community_callouts, pump_traders, axiom_traders, fomo_holders, callout_fomo, callout_axiom, callout_twitter, callout_twitter_10k, age_minutes, created_at, entry_market_cap_usd, highest_market_cap_usd, tracked, graduated_at, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   stmt.run([
     t.id,
@@ -481,6 +485,7 @@ export function saveDetectedToken(t) {
     t.logo || null,
     t.axiomCallouts ?? 0,
     t.axiomCallers ? JSON.stringify(t.axiomCallers) : null,
+    t.gmgnCallouts ?? 0,
     t.fomoTraders ?? 0,
     t.kolTraders ?? 0,
     t.communityCallouts ?? 0,
@@ -507,6 +512,14 @@ export function updateDetectedTokenAxiom(address, callouts, callers) {
   dirty = true;
   const stmt = d.prepare('UPDATE telegram_detected_tokens SET axiom_callouts = ?, axiom_callers = ? WHERE address = ?');
   stmt.run([callouts, callers ? JSON.stringify(callers) : null, address]);
+  stmt.free();
+}
+
+export function updateDetectedTokenGmgnCallouts(address, count) {
+  const d = requireDb();
+  dirty = true;
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET gmgn_callouts = ? WHERE address = ?');
+  stmt.run([count, address]);
   stmt.free();
 }
 
@@ -585,6 +598,7 @@ export function getTrackedTokens(filtered = null) {
     logo: r.logo,
     axiomCallouts: r.axiom_callouts || 0,
     axiomCallers: r.axiom_callers ? JSON.parse(r.axiom_callers) : null,
+    gmgnCallouts: r.gmgn_callouts || 0,
     fomoTraders: r.fomo_traders || 0,
     kolTraders: r.kol_traders || 0,
     communityCallouts: r.community_callouts || 0,

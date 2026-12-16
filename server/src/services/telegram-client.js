@@ -235,6 +235,35 @@ export async function fetchAxiomCallouts(address) {
  * Fetch community callouts count from GMGN API (klines with community callouts).
  * Returns { count } or null on failure.
  */
+/**
+ * Fetch GMGN callout count from GMGN API (platform=gmgn).
+ * Returns { count } or null on failure.
+ */
+export async function fetchGmgnCallouts(address) {
+  try {
+    const client = await getGmgnCycleTLS();
+    const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=gmgn&limit=100`;
+    const resp = await client(url, {
+      client: 'chrome131',
+      headers: {
+        'Accept': 'application/json, text/plain, */*',
+        'Referer': 'https://gmgn.ai/',
+        'Origin': 'https://gmgn.ai',
+      },
+    }, 'GET');
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN callouts fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
+      return null;
+    }
+    const data = await resp.json();
+    if (data.code !== 0 || !data.data?.list) return null;
+    return { count: data.data.list.length };
+  } catch (err) {
+    console.warn(formatGmgnError(err, address));
+    return null;
+  }
+}
+
 async function fetchCommunityCallouts(address) {
   try {
     const client = await getGmgnCycleTLS();
