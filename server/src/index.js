@@ -584,8 +584,9 @@ async function main() {
   flushDb();
 
 
-  // Pulse Migrated (trenchers.ai): poller + trader notifier every 5s.
-  startPulseMigratedPoller();
+  // Pulse Migrated (trenchers.ai): DESACTIVADO. Sin polling, sin llamadas a trenchers.ai,
+  // sin llamadas a GMGN y sin notificaciones de Telegram.
+  // startPulseMigratedPoller();
 
   // Tracker background job: check tracked tokens for filter criteria every 10s
   // Refreshes the GMGN trader counters of tracked tokens every 10s (gated by the cfg thresholds) and fires the 5-traders alert. The old "filtered" mode was removed.

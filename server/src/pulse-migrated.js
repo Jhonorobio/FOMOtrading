@@ -4,7 +4,6 @@
 // (same conditions as Photon Graduados: Axiom >= 2 OR FOMO >= 2 OR Pump >= 3).
 import { JsonStore } from './json-store.js';
 import { sendTelegramMessage, formatMarketCap } from './telegram.js';
-import { fetchAxiomTraders } from './services/telegram-client.js';
 
 const PULSE_URL =
   'https://pulse-production.trenchers.ai/pulse/migrated?limit=60&age_max=24000&holders_min=300&pro_min=200&mcap_min=30000';
@@ -123,40 +122,8 @@ async function notifyNewToken(t) {
 /* ---------------- trader notifier (same conditions as Photon Graduados) ---------------- */
 
 async function checkPulseTraders() {
-  const config = getPulseMigratedConfig();
-  if (config.enabled === false) return;
-
-  // Read the shared in-memory snapshot instead of hitting the Pulse endpoint again.
-  for (const { raw: t } of tracked.values()) {
-    if (!t?.mint) continue;
-    // Both rules have their own dedup: a token already notified by the traders
-    // rule can still fire the independent 5-traders rule (and vice versa).
-    const traderDone = wasTraderNotified(t.mint);
-    const fiveDone = wasFiveTradersNotified(t.mint);
-    if (traderDone && fiveDone) continue;
-
-    try {
-      const axiomTradersRes = await fetchAxiomTraders(t.mint);
-      const axiomTraders = axiomTradersRes?.count || 0;
-
-      // Independent rule: Axiom traders >= 4.
-      if (axiomTraders >= AXIOM_TRADERS_MIN && !fiveDone) {
-        markFiveTradersNotified(t.mint, axiomTraders);
-        const msg = `📣 <b>PULSE · Token con ${AXIOM_TRADERS_MIN}+ traders Axiom</b>\n` +
-          `Symbol: ${t.symbol || t.mint.slice(0, 8)}\n` +
-          (t.name ? `Name: ${t.name}\n` : '') +
-          `Address: <code>${t.mint}</code>\n` +
-          `MC: ${formatMarketCap(t.market_cap_usd || 0)} | Holders: ${t.holder_count || 0}\n` +
-          `Traders: Axiom ${axiomTraders}\n` +
-          `Migrated: ${minsAgo(t.migrated_at) != null ? minsAgo(t.migrated_at) + 'm ago' : 'unknown'}\n` +
-          `<a href="https://fomo.family/tokens/solana/${t.mint}">FOMO</a> | ` +
-          `<a href="https://gmgn.ai/sol/token/${t.mint}">GMGN</a>`;
-        await sendTelegramMessage(msg).catch(() => {});
-      }
-    } catch (err) {
-      console.error('[pulse-traders] check failed for', t.mint.slice(0, 8), err.message);
-    }
-  }
+  // Pulse desactivado: no hay llamadas a GMGN ni notificaciones de Telegram.
+  return;
 }
 
 /* ---------------- tracked tokens (in-memory) ---------------- */
@@ -171,48 +138,8 @@ let lastError = null;
 /* ---------------- poller tick ---------------- */
 
 async function pulseTick() {
-  const config = getPulseMigratedConfig();
-  if (config.enabled === false) return;
-
-  try {
-    const data = await fetchPulseMigrated();
-    const states = data.states ?? [];
-
-    // Rebuild the snapshot so it matches exactly what the external feed returns
-    // (the feed is capped at limit=60; tokens that left it disappear here too).
-    const next = new Map();
-    for (const t of states) {
-      if (!t.mint) continue;
-      if (!wasSeen(t.mint)) {
-        await notifyNewToken(t);
-      }
-      next.set(t.mint, {
-        address: t.mint,
-        chainId: 'solana',
-        symbol: t.symbol || null,
-        name: t.name || null,
-        logo: t.image_url || null,
-        marketCap: t.market_cap_usd || null,
-        holders: t.holder_count || 0,
-        buys: t.buy_count || 0,
-        sells: t.sell_count || 0,
-        volume: t.volume_24h_usd || 0,
-        createdAt: t.created_at || null,
-        firstSeenAt: t.migrated_at || t.created_at || null,
-        lastSeenAt: t.last_updated || t.detected_at || null,
-        visible: true,
-        source: t.source || 'pulse',
-        sourceName: t.name || null,
-        raw: t,
-      });
-    }
-    tracked = next;
-    lastTickAt = Date.now();
-    lastError = null;
-  } catch (err) {
-    lastError = err.message;
-    console.error('[pulse-migrated] tick error:', err.message);
-  }
+  // Pulse desactivado: no hay polling a trenchers.ai ni llenado de snapshot.
+  return;
 }
 
 function pollTick() {
@@ -250,16 +177,9 @@ function traderPollTick() {
 /* ---------------- start ---------------- */
 
 export function startPulseMigratedPoller() {
-  if (poller) return;
-  poller = setInterval(pollTick, POLL_MS);
-  void pulseTick();
-
-  // Trader notifier: same 5s cadence as Photon Graduados
-  setInterval(traderPollTick, 5000);
-  void traderPollTick();
-
-  console.log('[pulse-migrated] poller started (700ms tick)');
-  console.log('[pulse-migrated] trader notifier started (5s tick)');
+  // Pulse feed desactivado: no hay polling, no hay llamadas a trenchers.ai,
+  // no hay llamadas a GMGN y no hay notificaciones de Telegram.
+  console.log('[pulse-migrated] poller desactivado (Pulse desactivado)');
 }
 
 export function stopPulseMigratedPoller() {
@@ -269,27 +189,24 @@ export function stopPulseMigratedPoller() {
 
 export function getPulseMigratedStatus() {
   return {
-    enabled: getPulseMigratedConfig().enabled,
+    enabled: false,
     pollMs: POLL_MS,
-    trackedCount: tracked.size,
-    lastTickAt,
-    lastError,
-    seenCount: Object.keys(seenStore.getAll()).length,
-    traderNotifiedCount: Object.keys(traderNotifierStore.getAll()).length,
-    fiveTradersNotifiedCount: Object.keys(fiveTradersStore.getAll()).length,
+    trackedCount: 0,
+    lastTickAt: null,
+    lastError: null,
+    seenCount: 0,
+    traderNotifiedCount: 0,
+    fiveTradersNotifiedCount: 0,
   };
 }
 
 /* ---------------- API data access ---------------- */
 
 export function getPulseMigratedTokens() {
-  return [...tracked.values()].slice().sort((a, b) => (b.marketCap || 0) - (a.marketCap || 0));
+  return [];
 }
 
 /** Original Pulse items (same shape the external endpoint returns: an array of states). */
 export function getPulseMigratedStates() {
-  return [...tracked.values()]
-    .map((t) => t.raw)
-    .filter(Boolean)
-    .sort((a, b) => new Date(b.migrated_at || b.detected_at || 0) - new Date(a.migrated_at || a.detected_at || 0));
+  return [];
 }
