@@ -17,12 +17,80 @@ import { TelegramClient } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
 import { NewMessage } from 'teleproto/events';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { saveTelegramMessage, saveDetectedToken, addDetectedChannelMention, updateDetectedTokenAxiom, updateDetectedTokenCommunity, updateDetectedTokenAxiomTraders, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
+import { saveTelegramMessage, saveDetectedToken, addDetectedChannelMention, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
 import { TELEGRAM_SESSION_PATH as SESSION_PATH } from '../data-dir.js';
 import { getActiveProxyUrl } from '../http-client.js';
 
+
+// ============================================
+// FOMO TRADERS & CALLOUTS
+// ============================================
+
+/**
+ * Fetch FOMO traders count from GMGN API (traders with trade >= $500 in last 30s).
+ * Returns { count } where count = number of unique traders with buy_usd_amount >= 500.
+ */
+export async function fetchFomoTraders(address, { useProxy = false } = {}) {
+  try {
+    const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_fomo&min_amount_usd=500&limit=100`;
+    const resp = await gmgnGet(url, { useProxy });
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN FOMO traders fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
+      return null;
+    }
+    const data = await resp.json();
+    if (data.code !== 0 || !data.data?.trades) return null;
+
+    // Count unique buyers with trade >= $500
+    const buyers = new Set();
+    for (const group of data.data.trades) {
+      for (const trade of (group.trades || [])) {
+        if (trade.buy_count > 0 && trade.buy_usd_amount && trade.buy_usd_amount >= 500) {
+          buyers.add(trade.wallet_address);
+        }
+      }
+    }
+    return { count: buyers.size };
+  } catch (err) {
+    console.warn(formatGmgnError(err, address));
+    return null;
+  }
+}
+
+/**
+ * Fetch FOMO callouts count from GMGN API.
+ * Returns { count, has1kFollower } or null on failure.
+ * count = number of callouts on FOMO platform
+ * has1kFollower = true if at least one caller has >= 1000 followers
+ */
+export async function fetchFomoCallouts(address, { useProxy = false } = {}) {
+  try {
+    const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=fomo&limit=100&holding_usd_min=1000`;
+    const resp = await gmgnGet(url, { useProxy });
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN FOMO callouts fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
+      return null;
+    }
+    const data = await resp.json();
+    if (data.code !== 0 || !data.data?.list) return null;
+
+    const list = data.data.list;
+    let callersWith1kFollowers = 0;
+    for (const c of list) {
+      const author = c.author || {};
+      const followers = author.followers || 0;
+      if (followers >= 1000) {
+        callersWith1kFollowers++;
+      }
+    }
+    return { count: list.length, has1kFollower: callersWith1kFollowers > 0 };
+  } catch (err) {
+    console.warn(formatGmgnError(err, address));
+    return null;
+  }
+}
 let client = null;
 let connected = false;
 let connecting = false;
@@ -229,151 +297,6 @@ function formatGmgnError(err, address) {
 }
 
 /**
- * Fetch Axiom callout count from GMGN API.
- * Returns { count, callers } or null on failure.
- */
-export async function fetchAxiomCallouts(address) {
-  try {
-    const client = await getGmgnCycleTLS();
-    const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=axiom&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
-      headers: {
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': 'https://gmgn.ai/',
-        'Origin': 'https://gmgn.ai',
-      },
-    }, 'GET');
-    if (resp.status !== 200) {
-      console.warn(`[telegram-client] GMGN Axiom callouts fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
-      return null;
-    }
-    const data = await resp.json();
-    if (data.code !== 0 || !data.data?.list) return null;
-    const list = data.data.list;
-    const callers = list.map((c) => ({
-      name: c.author?.name || c.author?.handle || (c.author?.id ? c.author.id.slice(0, 8) + '...' : 'Unknown'),
-      avatar: c.author?.avatar || null,
-      followers: c.author?.followers || 0,
-      text: c.content?.text || '',
-      createdAt: c.created_at,
-      pnlPct: c.holding?.pnl_pct || null,
-    }));
-    return { count: list.length, callers };
-  } catch (err) {
-    console.warn(formatGmgnError(err, address));
-    return null;
-  }
-}
-
-
-
-/**
- * Fetch community callouts count from GMGN API (klines with community callouts).
- * Returns { count } or null on failure.
- */
-/**
- * Fetch GMGN callout count from GMGN API (platform=gmgn).
- * Returns { count } or null on failure.
- */
-export async function fetchGmgnCallouts(address) {
-  try {
-    const client = await getGmgnCycleTLS();
-    const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=gmgn&limit=100`;
-    const resp = await client(url, {
-      client: 'chrome131',
-      headers: {
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': 'https://gmgn.ai/',
-        'Origin': 'https://gmgn.ai',
-      },
-    }, 'GET');
-    if (resp.status !== 200) {
-      console.warn(`[telegram-client] GMGN callouts fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
-      return null;
-    }
-    const data = await resp.json();
-    if (data.code !== 0 || !data.data?.list) return null;
-    return { count: data.data.list.length };
-  } catch (err) {
-    console.warn(formatGmgnError(err, address));
-    return null;
-  }
-}
-
-async function fetchCommunityCallouts(address) {
-  try {
-    const client = await getGmgnCycleTLS();
-    const url = `https://gmgn.ai/api/v1/token/sol/${address}/community/klines?period=30s`;
-    const resp = await client(url, {
-      client: 'chrome131',
-      headers: {
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': 'https://gmgn.ai/',
-        'Origin': 'https://gmgn.ai',
-      },
-    }, 'GET');
-    if (resp.status !== 200) {
-      console.warn(`[telegram-client] GMGN community klines fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
-      return null;
-    }
-    const data = await resp.json();
-
-    if (data.code !== 0 || !data.data?.klines) return null;
-
-    // Count total community callouts across all klines
-    let total = 0;
-    for (const kline of data.data.klines) {
-      total += (kline.total || 0);
-      if (kline.callouts) {
-        total += kline.callouts.length;
-      }
-    }
-    // Use the max of total and sum of callouts lengths
-    const calloutSum = data.data.klines.reduce((sum, k) => sum + (k.callouts?.length || 0), 0);
-    const count = Math.max(total, calloutSum);
-    return { count };
-  } catch (err) {
-    console.warn(formatGmgnError(err, address));
-    return null;
-  }
-}
-
-
-
-/**
- * Fetch Axiom traders count from GMGN API (buyers > $500 on Axiom in last 30s).
- * Returns { count } or null on failure.
- */
-export async function fetchAxiomTraders(address, { useProxy = false } = {}) {
-  try {
-    const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_axiom&min_amount_usd=500&limit=100`;
-    const resp = await gmgnGet(url, { useProxy });
-    if (resp.status !== 200) {
-      console.warn(`[telegram-client] GMGN Axiom traders fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
-      return null;
-    }
-    const data = await resp.json();
-
-    if (data.code !== 0 || !data.data?.trades) return null;
-
-    // Count unique buyer wallets
-    const buyers = new Set();
-    for (const group of data.data.trades) {
-      for (const trade of (group.trades || [])) {
-        if (trade.buy_count > 0 && trade.buy_usd_amount) {
-          buyers.add(trade.wallet_address);
-        }
-      }
-    }
-    return { count: buyers.size };
-  } catch (err) {
-    console.warn(formatGmgnError(err, address));
-    return null;
-  }
-}
-
-/**
  * Fetch token info from telemetry.io and save to DB.
  */
 async function fetchTokenInfo(address, messageRecord) {
@@ -406,13 +329,12 @@ async function fetchTokenInfo(address, messageRecord) {
       return;
     }
 
-    const axiomTradersRes = await fetchAxiomTraders(address);
-
-    // FOMO, KOL y Pump ya no se consultan: los campos quedan en 0 en las detecciones nuevas.
+    // Los contadores FOMO/Axiom/Pump/callouts los refresca el tracker cada 10s;
+    // en la detección inicial quedan en 0.
     const fomoTraders = 0;
     const kolTraders = 0;
     const pumpTraders = 0;
-    const axiomTraders = axiomTradersRes?.count || 0;
+    const axiomTraders = 0;
     // Callouts ya no se consultan: los campos quedan en 0 en las detecciones nuevas.
     const calloutFomo = 0;
     const calloutAxiom = 0;
@@ -452,7 +374,7 @@ async function fetchTokenInfo(address, messageRecord) {
     };
 
     saveDetectedToken(detected);
-    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle} | AxiomT:${axiomTraders}`);
+    console.log(`[telegram-client] Token detected: ${quote.symbol || address.slice(0, 8)} (MC: ${quote.marketCapUsd}) from ${messageRecord.chatTitle}`);
 
     // DISABLED: notificaciones de pestaña Telegram desactivadas
     // if (!isTelegramTokenNotified(address)) {

@@ -146,6 +146,7 @@ const SCHEMA = `
     callout_twitter INTEGER DEFAULT 0,
     callout_twitter_10k INTEGER DEFAULT 0,
     fomo_traders INTEGER DEFAULT 0,
+    fomo_callouts_1k INTEGER DEFAULT 0,
     tracked INTEGER DEFAULT 0,
     filtered INTEGER DEFAULT 0,
     filtered_at INTEGER,
@@ -228,6 +229,9 @@ function migrate() {
     }
     if (!colNames('telegram_detected_tokens').includes('fomo_traders')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN fomo_traders INTEGER DEFAULT 0');
+    }
+    if (!colNames('telegram_detected_tokens').includes('fomo_callouts_1k')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN fomo_callouts_1k INTEGER DEFAULT 0');
     }
     if (!colNames('telegram_detected_tokens').includes('kol_traders')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN kol_traders INTEGER DEFAULT 0');
@@ -538,6 +542,22 @@ export function updateDetectedTokenGmgnCallouts(address, count) {
   stmt.free();
 }
 
+export function updateDetectedTokenFomoTraders(address, count) {
+  const d = requireDb();
+  dirty = true;
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET fomo_traders = ? WHERE address = ?');
+  stmt.run([count, address]);
+  stmt.free();
+}
+
+export function updateDetectedTokenFomoCallouts(address, count, callouts1k) {
+  const d = requireDb();
+  dirty = true;
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET callout_fomo = ?, fomo_callouts_1k = ? WHERE address = ?');
+  stmt.run([count, callouts1k, address]);
+  stmt.free();
+}
+
 export function updateDetectedTokenCommunity(address, count) {
   const d = requireDb();
   dirty = true;
@@ -615,6 +635,8 @@ export function getTrackedTokens(filtered = null) {
     axiomCallers: r.axiom_callers ? JSON.parse(r.axiom_callers) : null,
     gmgnCallouts: r.gmgn_callouts || 0,
     fomoTraders: r.fomo_traders || 0,
+    fomoCallouts: r.callout_fomo || 0,
+    fomoCallouts_1k: r.fomo_callouts_1k || 0,
     kolTraders: r.kol_traders || 0,
     communityCallouts: r.community_callouts || 0,
     pumpTraders: r.pump_traders || 0,
