@@ -62,8 +62,8 @@ export async function fetchFomoTraders(address, { useProxy = false } = {}) {
 /**
  * Fetch FOMO callouts count from GMGN API.
  * Returns { count, has1kFollower } or null on failure.
- * count = number of callouts on FOMO platform
- * has1kFollower = true if at least one caller has >= 1000 followers
+ * count = number of DISTINCT users with FOMO callouts (same author counts once)
+ * has1kFollower = true if at least one of those users has >= 1000 followers
  */
 export async function fetchFomoCallouts(address, { useProxy = false } = {}) {
   try {
@@ -76,21 +76,31 @@ export async function fetchFomoCallouts(address, { useProxy = false } = {}) {
     const data = await resp.json();
     if (data.code !== 0 || !data.data?.list) return null;
 
-    const list = data.data.list;
-    let callersWith1kFollowers = 0;
-    for (const c of list) {
+    // Count callouts from DISTINCT users: the same author calling out several
+    // times only counts once (like FOMO traders, which are unique wallets).
+    const uniqueAuthors = new Map(); // authorKey -> followers
+    for (const c of data.data.list) {
       const author = c.author || {};
-      const followers = author.followers || 0;
-      if (followers >= 1000) {
-        callersWith1kFollowers++;
+      const key = author.id || author.handle || author.name || null;
+      if (!key) continue;
+      if (!uniqueAuthors.has(key)) {
+        uniqueAuthors.set(key, author.followers || 0);
       }
     }
-    return { count: list.length, has1kFollower: callersWith1kFollowers > 0 };
+    let has1kFollower = false;
+    for (const followers of uniqueAuthors.values()) {
+      if (followers >= 1000) {
+        has1kFollower = true;
+        break;
+      }
+    }
+    return { count: uniqueAuthors.size, has1kFollower };
   } catch (err) {
     console.warn(formatGmgnError(err, address));
     return null;
   }
 }
+
 let client = null;
 let connected = false;
 let connecting = false;

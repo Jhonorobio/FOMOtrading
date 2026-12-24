@@ -54,7 +54,7 @@ const TELEGRAM_NOTIFY_TTL_HOURS = (() => {
 const trackerConfigStore = new JsonStore('tracker_config');
 // FOMO traders needed to fire the alert.
 const FOMO_TRADERS_MIN = 2;
-// FOMO callouts needed to fire the alert.
+// Distinct users with FOMO callouts needed to fire the alert.
 const FOMO_CALL_OUTS_MIN = 2;
 // Minimum number of FOMO callouts from a caller with 1k+ followers.
 const FOMO_CALL_OUTS_1K_MIN = 1;
@@ -62,7 +62,7 @@ const FOMO_CALL_OUTS_1K_MIN = 1;
 const MARKET_CAP_MIN = 30000;
 // Dedup for the "FOMO >= 2 traders" alert.
 const tracker5TradersStore = new JsonStore('tracker_5traders_notified');
-// Dedup for the "FOMO callouts >= 2 (al menos uno con 1k+ seguidores)" alert.
+// Dedup for the "FOMO callouts from >= 2 distinct users (1 con 1k+ seguidores)" alert.
 const trackerGmgnCalloutsStore = new JsonStore('tracker_gmgn_callouts_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
@@ -703,7 +703,7 @@ async function main() {
           }
         }
 
-        // ── FOMO callouts >= 2 AND at least one with 1k+ followers rule ──
+        // ── FOMO callouts from >= 2 distinct users AND at least one with 1k+ followers rule ──
         if (!trackerGmgnCalloutsStore.get(t.address)) {
           let fc = fomoCallouts;
           let c1k = fomoCallouts1k;
@@ -720,13 +720,13 @@ async function main() {
             }
           }
           if (fc >= FOMO_CALL_OUTS_MIN && c1k >= FOMO_CALL_OUTS_1K_MIN) {
-            const msg = `🔔 <b>TRACKER · Token con ${fc}+ callouts FOMO y al menos uno con 1k+ seguidores</b>\n` +
+            const msg = `🔔 <b>TRACKER · Token con ${fc}+ usuarios distintos con callouts FOMO (al menos uno con 1k+ seguidores)</b>\n` +
               `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
               (t.name ? `Name: ${t.name}\n` : '') +
               `Address: <code>${t.address}</code>\n` +
               `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
               trackerChannelsLine(t.address) +
-              `FOMO callouts: ${fc} | 1k+ followers: ${c1k > 0 ? 'yes' : 'no'}\n` +
+              `FOMO callouts (usuarios distintos): ${fc} | 1k+ seguidores: ${c1k > 0 ? 'yes' : 'no'}\n` +
               `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
               `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
             console.log(`[tracker-bg] FOMO callouts alert: ${t.symbol || t.address.slice(0, 8)} (C:${fc} C1K:${c1k})`);
