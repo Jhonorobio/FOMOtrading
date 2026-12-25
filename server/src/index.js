@@ -64,6 +64,8 @@ const MARKET_CAP_MIN = 30000;
 const tracker5TradersStore = new JsonStore('tracker_5traders_notified');
 // Dedup for the "FOMO callouts from >= 2 distinct users (1 con 1k+ seguidores)" alert.
 const trackerGmgnCalloutsStore = new JsonStore('tracker_gmgn_callouts_notified');
+// Dedup for the combined "doble confirmación" alert (traders + callouts both met).
+const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
   calloutAxiomMin: 2,
@@ -672,10 +674,16 @@ async function main() {
           }
         }
 
-        // ── FOMO >= 2 traders rule ──
-        if (!tracker5TradersStore.get(t.address)) {
-          let ft = fomoTraders;
-          if (!tradersRefreshed && ft < FOMO_TRADERS_MIN) {
+        // ── Resolve fresh FOMO counts (fetch only when needed) ──
+        let ft = fomoTraders;
+        let fc = fomoCallouts;
+        let c1k = fomoCallouts1k;
+        const tradersDone = !!tracker5TradersStore.get(t.address);
+        const calloutsDone = !!trackerGmgnCalloutsStore.get(t.address);
+        const doubleDone = !!trackerDoubleConfirmStore.get(t.address);
+
+        if (!tradersRefreshed) {
+          if (!tradersDone && ft < FOMO_TRADERS_MIN) {
             try {
               const res = await fetchFomoTraders(t.address);
               if (res) {
@@ -686,28 +694,7 @@ async function main() {
               console.error('[tracker-bg] FOMO traders fetch failed:', err.message);
             }
           }
-          if (ft >= FOMO_TRADERS_MIN) {
-            const msg = `📣 <b>TRACKER · Token con ${ft}+ traders FOMO (trade ≥ $500)</b>\n` +
-              `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
-              (t.name ? `Name: ${t.name}\n` : '') +
-              `Address: <code>${t.address}</code>\n` +
-              `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
-              trackerChannelsLine(t.address) +
-              `FOMO traders: ${ft}\n` +
-              `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
-              `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-            console.log(`[tracker-bg] FOMO traders alert: ${t.symbol || t.address.slice(0, 8)} (F:${ft})`);
-            sendTelegramMessage(msg).then((ok) => {
-              if (ok) tracker5TradersStore.set(t.address, { at: Date.now(), total: ft });
-            }).catch(() => {});
-          }
-        }
-
-        // ── FOMO callouts from >= 2 distinct users AND at least one with 1k+ followers rule ──
-        if (!trackerGmgnCalloutsStore.get(t.address)) {
-          let fc = fomoCallouts;
-          let c1k = fomoCallouts1k;
-          if (!tradersRefreshed && (fc < FOMO_CALL_OUTS_MIN || c1k < FOMO_CALL_OUTS_1K_MIN)) {
+          if (!calloutsDone && (fc < FOMO_CALL_OUTS_MIN || c1k < FOMO_CALL_OUTS_1K_MIN)) {
             try {
               const res = await fetchFomoCallouts(t.address);
               if (res) {
@@ -719,21 +706,62 @@ async function main() {
               console.error('[tracker-bg] FOMO callouts fetch failed:', err.message);
             }
           }
-          if (fc >= FOMO_CALL_OUTS_MIN && c1k >= FOMO_CALL_OUTS_1K_MIN) {
-            const msg = `🔔 <b>TRACKER · Token con ${fc}+ usuarios distintos con callouts FOMO (al menos uno con 1k+ seguidores)</b>\n` +
-              `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
-              (t.name ? `Name: ${t.name}\n` : '') +
-              `Address: <code>${t.address}</code>\n` +
-              `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
-              trackerChannelsLine(t.address) +
-              `FOMO callouts (usuarios distintos): ${fc} | 1k+ seguidores: ${c1k > 0 ? 'yes' : 'no'}\n` +
-              `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
-              `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-            console.log(`[tracker-bg] FOMO callouts alert: ${t.symbol || t.address.slice(0, 8)} (C:${fc} C1K:${c1k})`);
-            sendTelegramMessage(msg).then((ok) => {
-              if (ok) trackerGmgnCalloutsStore.set(t.address, { at: Date.now(), callouts: fc, callouts1k: c1k });
-            }).catch(() => {});
-          }
+        }
+
+        const tradersOk = ft >= FOMO_TRADERS_MIN;
+        const calloutsOk = fc >= FOMO_CALL_OUTS_MIN && c1k >= FOMO_CALL_OUTS_1K_MIN;
+
+        // ── Both conditions met → ONE combined "doble confirmación" alert ──
+        // Replaces the two separate alerts for this token (all stores get marked).
+        if (tradersOk && calloutsOk && !doubleDone) {
+          const msg = `⚡ <b>TRACKER · DOBLE CONFIRMACIÓN · ${ft}+ traders FOMO (≥ $500) y ${fc}+ usuarios con callouts FOMO (1 con 1k+ seguidores)</b>\n` +
+            `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+            (t.name ? `Name: ${t.name}\n` : '') +
+            `Address: <code>${t.address}</code>\n` +
+            `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
+            trackerChannelsLine(t.address) +
+            `FOMO traders: ${ft} | Callouts FOMO (usuarios distintos): ${fc} | 1k+ seguidores: ${c1k > 0 ? 'yes' : 'no'}\n` +
+            `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+            `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
+          console.log(`[tracker-bg] double-confirm alert: ${t.symbol || t.address.slice(0, 8)} (F:${ft} C:${fc} C1K:${c1k})`);
+          sendTelegramMessage(msg).then((ok) => {
+            if (ok) {
+              trackerDoubleConfirmStore.set(t.address, { at: Date.now(), traders: ft, callouts: fc, callouts1k: c1k });
+              // Mark the individual stores too: this token is done, no separate alerts later.
+              tracker5TradersStore.set(t.address, { at: Date.now(), total: ft });
+              trackerGmgnCalloutsStore.set(t.address, { at: Date.now(), callouts: fc, callouts1k: c1k });
+            }
+          }).catch(() => {});
+        } else if (tradersOk && !tradersDone) {
+          // Only the traders condition → traders alert
+          const msg = `📣 <b>TRACKER · Token con ${ft}+ traders FOMO (trade ≥ $500)</b>\n` +
+            `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+            (t.name ? `Name: ${t.name}\n` : '') +
+            `Address: <code>${t.address}</code>\n` +
+            `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
+            trackerChannelsLine(t.address) +
+            `FOMO traders: ${ft}\n` +
+            `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+            `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
+          console.log(`[tracker-bg] FOMO traders alert: ${t.symbol || t.address.slice(0, 8)} (F:${ft})`);
+          sendTelegramMessage(msg).then((ok) => {
+            if (ok) tracker5TradersStore.set(t.address, { at: Date.now(), total: ft });
+          }).catch(() => {});
+        } else if (calloutsOk && !calloutsDone) {
+          // Only the callouts condition → callouts alert
+          const msg = `🔔 <b>TRACKER · Token con ${fc}+ usuarios distintos con callouts FOMO (al menos uno con 1k+ seguidores)</b>\n` +
+            `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+            (t.name ? `Name: ${t.name}\n` : '') +
+            `Address: <code>${t.address}</code>\n` +
+            `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
+            trackerChannelsLine(t.address) +
+            `FOMO callouts (usuarios distintos): ${fc} | 1k+ seguidores: ${c1k > 0 ? 'yes' : 'no'}\n` +
+            `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+            `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
+          console.log(`[tracker-bg] FOMO callouts alert: ${t.symbol || t.address.slice(0, 8)} (C:${fc} C1K:${c1k})`);
+          sendTelegramMessage(msg).then((ok) => {
+            if (ok) trackerGmgnCalloutsStore.set(t.address, { at: Date.now(), callouts: fc, callouts1k: c1k });
+          }).catch(() => {});
         }
       }
     } catch (err) {
