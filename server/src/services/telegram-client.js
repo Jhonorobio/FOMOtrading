@@ -25,72 +25,61 @@ import { getActiveProxyUrl } from '../http-client.js';
 
 
 // ============================================
-// FOMO TRADERS & CALLOUTS
+// CALLOUTS (FOMO + PUMP)
 // ============================================
 
-/**
- * Fetch FOMO traders count from GMGN API (traders with trade >= $500 in last 30s).
- * Returns { count } where count = number of unique traders with buy_usd_amount >= 500.
- */
-export async function fetchFomoTraders(address, { useProxy = false } = {}) {
-  try {
-    const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_fomo&min_amount_usd=500&limit=100`;
-    const resp = await gmgnGet(url, { useProxy });
-    if (resp.status !== 200) {
-      console.warn(`[telegram-client] GMGN FOMO traders fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
-      return null;
-    }
-    const data = await resp.json();
-    if (data.code !== 0 || !data.data?.trades) return null;
+// GMGN callout sources for the tracker alert and their minimum followers.
+const CALLOUT_SOURCES = [
+  { platforms: 'fomo', minFollowers: 1000 },
+  { platforms: 'pump', minFollowers: 9000 },
+];
 
-    // Count unique buyers with trade >= $500
-    const buyers = new Set();
-    for (const group of data.data.trades) {
-      for (const trade of (group.trades || [])) {
-        if (trade.buy_count > 0 && trade.buy_usd_amount && trade.buy_usd_amount >= 500) {
-          buyers.add(trade.wallet_address);
-        }
-      }
-    }
-    return { count: buyers.size };
-  } catch (err) {
-    console.warn(formatGmgnError(err, address));
+async function fetchCalloutList(address, platforms, useProxy) {
+  const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=${platforms}&limit=100&holding_usd_min=1000`;
+  const resp = await gmgnGet(url, { useProxy });
+  if (resp.status !== 200) {
+    console.warn(`[telegram-client] GMGN callouts (${platforms}) fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
     return null;
   }
+  const data = await resp.json();
+  if (data.code !== 0 || !data.data?.list) return null;
+  return data.data.list;
 }
 
 /**
- * Fetch FOMO callouts count from GMGN API.
- * Returns { count, has5kFollower } or null on failure.
- * count = number of DISTINCT users with FOMO callouts who have >= 1000
- *         followers (same author counts once; authors below 1k are ignored)
- * has5kFollower = true if at least one of those users has >= 5000 followers
+ * Fetch tracker callouts from GMGN API (two sources combined):
+ *  - platform "fomo": callers need >= 1000 followers to count
+ *  - platform "pump": callers need >= 9000 followers to count
+ * Returns { count, has5kFollower } or null if both requests fail.
+ * count = DISTINCT users across both sources (same author counts once)
+ * has5kFollower = true if at least one counted user has >= 5000 followers
  */
-export async function fetchFomoCallouts(address, { useProxy = false } = {}) {
+export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
   try {
-    const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=fomo&limit=100&holding_usd_min=1000`;
-    const resp = await gmgnGet(url, { useProxy });
-    if (resp.status !== 200) {
-      console.warn(`[telegram-client] GMGN FOMO callouts fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
-      return null;
-    }
-    const data = await resp.json();
-    if (data.code !== 0 || !data.data?.list) return null;
+    const results = await Promise.all(
+      CALLOUT_SOURCES.map((src) => fetchCalloutList(address, src.platforms, useProxy))
+    );
 
-    // Count callouts from DISTINCT users with >= 1000 followers: the same
-    // author calling out several times only counts once, and authors below
-    // 1k followers don't count at all.
+    // Merge both sources: distinct authors, each counted once, applying the
+    // per-source follower threshold (fomo >= 1k, pump >= 9k).
     const uniqueAuthors = new Map(); // authorKey -> followers
-    for (const c of data.data.list) {
-      const author = c.author || {};
-      const key = author.id || author.handle || author.name || null;
-      if (!key) continue;
-      const followers = author.followers || 0;
-      if (followers < 1000) continue;
-      if (!uniqueAuthors.has(key)) {
-        uniqueAuthors.set(key, followers);
+    let anyOk = false;
+    CALLOUT_SOURCES.forEach((src, i) => {
+      const list = results[i];
+      if (!list) return;
+      anyOk = true;
+      for (const c of list) {
+        const author = c.author || {};
+        const key = author.id || author.handle || author.name || null;
+        if (!key) continue;
+        const followers = author.followers || 0;
+        if (followers < src.minFollowers) continue;
+        const prev = uniqueAuthors.get(key);
+        if (prev === undefined || followers > prev) uniqueAuthors.set(key, followers);
       }
-    }
+    });
+    if (!anyOk) return null;
+
     let has5kFollower = false;
     for (const followers of uniqueAuthors.values()) {
       if (followers >= 5000) {

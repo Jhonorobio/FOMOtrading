@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomoTraders, updateDetectedTokenFomoCallouts, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomoCallouts, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -18,7 +18,7 @@ import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, inva
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
-import { startTelegramClient, fetchFomoTraders, fetchFomoCallouts } from './services/telegram-client.js';
+import { startTelegramClient, fetchTrackerCallouts } from './services/telegram-client.js';
 import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
@@ -52,18 +52,15 @@ const TELEGRAM_NOTIFY_TTL_HOURS = (() => {
 
 // Tracker filter config — stored in server/data/tracker_config.json
 const trackerConfigStore = new JsonStore('tracker_config');
-// FOMO traders needed to fire the alert.
-const FOMO_TRADERS_MIN = 2;
-// Distinct users with FOMO callouts needed to fire the alert.
-// Only callers with >= 1000 followers count.
+// Distinct users with callouts needed to fire the alert.
+// FOMO callers need >= 1000 followers; PUMP callers need >= 9000 followers.
 const FOMO_CALL_OUTS_MIN = 2;
 // At least one of those callers must have >= 5000 followers.
 const FOMO_CALL_OUTS_5K_MIN = 1;
 // Minimum market cap for callout-based tracker alerts (30K USD).
 const MARKET_CAP_MIN = 30000;
-// Dedup for the ONLY tracker alert ("doble confirmación"): fires when both
-// conditions are met — >= 2 FOMO traders (trade >= $500) AND >= 2 distinct
-// users with FOMO callouts (each with 1k+ followers, at least one with 5k+).
+// Dedup for the ONLY tracker alert: fires when there are >= 2 distinct users
+// with callouts (FOMO >= 1k followers, PUMP >= 9k) and at least one with 5k+.
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
@@ -642,87 +639,65 @@ async function main() {
           continue;
         }
 
-        // Check if token passes filters (age <= 120min, FOMO traders + callouts)
+        // Check if token passes filters (age <= 120min, callouts FOMO/PUMP)
         const cfg = getTrackerConfig();
-        // FOMO traders y callouts se refrescan aquí y se reusan en la regla de esta
+        // Los callouts se refrescan aquí y se reusan en la regla de esta
         // misma pasada.
-        let fomoTraders = t.fomoTraders || 0;
         let fomoCallouts = t.fomoCallouts || 0;
         let fomoCallouts5k = t.fomoCallouts_5k || 0;
-        let tradersRefreshed = false;
+        let calloutsRefreshed = false;
         if (ageMinutes != null && ageMinutes <= 120) {
-          if (fomoTraders < FOMO_TRADERS_MIN || fomoCallouts < FOMO_CALL_OUTS_MIN) {
+          if (fomoCallouts < FOMO_CALL_OUTS_MIN || fomoCallouts5k < FOMO_CALL_OUTS_5K_MIN) {
             try {
-              const [fomoTradersRes, fomoCalloutsRes] = await Promise.all([
-                fetchFomoTraders(t.address),
-                fetchFomoCallouts(t.address),
-              ]);
-              if (fomoTradersRes) {
-                fomoTraders = fomoTradersRes.count || 0;
-                updateDetectedTokenFomoTraders(t.address, fomoTraders);
-              }
-              if (fomoCalloutsRes) {
-                fomoCallouts = fomoCalloutsRes.count || 0;
-                fomoCallouts5k = fomoCalloutsRes.has5kFollower ? 1 : 0;
+              const res = await fetchTrackerCallouts(t.address);
+              if (res) {
+                fomoCallouts = res.count || 0;
+                fomoCallouts5k = res.has5kFollower ? 1 : 0;
                 updateDetectedTokenFomoCallouts(t.address, fomoCallouts, fomoCallouts5k);
               }
-              tradersRefreshed = true;
+              calloutsRefreshed = true;
             } catch (err) {
-              console.error('[tracker-bg] FOMO traders/callouts fetch failed:', err.message);
+              console.error('[tracker-bg] callouts fetch failed:', err.message);
             }
           }
         }
 
-        // ── Resolve fresh FOMO counts (fetch only when needed) ──
-        let ft = fomoTraders;
+        // ── Resolve fresh callout counts (fetch only when needed) ──
         let fc = fomoCallouts;
         let c5k = fomoCallouts5k;
         const doubleDone = !!trackerDoubleConfirmStore.get(t.address);
 
-        if (!tradersRefreshed && !doubleDone) {
-          if (ft < FOMO_TRADERS_MIN) {
-            try {
-              const res = await fetchFomoTraders(t.address);
-              if (res) {
-                ft = res.count || 0;
-                updateDetectedTokenFomoTraders(t.address, ft);
-              }
-            } catch (err) {
-              console.error('[tracker-bg] FOMO traders fetch failed:', err.message);
-            }
-          }
+        if (!calloutsRefreshed && !doubleDone) {
           if (fc < FOMO_CALL_OUTS_MIN || c5k < FOMO_CALL_OUTS_5K_MIN) {
             try {
-              const res = await fetchFomoCallouts(t.address);
+              const res = await fetchTrackerCallouts(t.address);
               if (res) {
                 fc = res.count || 0;
                 c5k = res.has5kFollower ? 1 : 0;
                 updateDetectedTokenFomoCallouts(t.address, fc, c5k);
               }
             } catch (err) {
-              console.error('[tracker-bg] FOMO callouts fetch failed:', err.message);
+              console.error('[tracker-bg] callouts fetch failed:', err.message);
             }
           }
         }
 
-        const tradersOk = ft >= FOMO_TRADERS_MIN;
         const calloutsOk = fc >= FOMO_CALL_OUTS_MIN && c5k >= FOMO_CALL_OUTS_5K_MIN;
 
-        // ── ÚNICA alerta del tracker: solo cuando se cumplen LAS DOS condiciones ──
-        // Tokens que cumplen solo una condición NO se notifican.
-        if (tradersOk && calloutsOk && !doubleDone) {
-          const msg = `⚡ <b>TRACKER · DOBLE CONFIRMACIÓN · ${ft}+ traders FOMO (≥ $500) y ${fc}+ usuarios con callouts FOMO (≥ 1k seguidores, 1 con 5k+)</b>\n` +
+        // ── ÚNICA alerta del tracker: solo callouts (FOMO ≥ 1k + PUMP ≥ 9k) ──
+        if (calloutsOk && !doubleDone) {
+          const msg = `⚡ <b>TRACKER · CALLOUTS · ${fc}+ usuarios con callouts FOMO (≥ 1k seguidores) o PUMP (≥ 9k seguidores), 1 con 5k+</b>\n` +
             `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
             (t.name ? `Name: ${t.name}\n` : '') +
             `Address: <code>${t.address}</code>\n` +
             `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
             trackerChannelsLine(t.address) +
-            `FOMO traders: ${ft} | Callouts FOMO (usuarios distintos, 1k+): ${fc} | 5k+ seguidores: ${c5k > 0 ? 'yes' : 'no'}\n` +
+            `Callouts (usuarios distintos): ${fc} | 5k+ seguidores: ${c5k > 0 ? 'yes' : 'no'}\n` +
             `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
             `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-          console.log(`[tracker-bg] double-confirm alert: ${t.symbol || t.address.slice(0, 8)} (F:${ft} C:${fc} C5K:${c5k})`);
+          console.log(`[tracker-bg] callouts alert: ${t.symbol || t.address.slice(0, 8)} (C:${fc} C5K:${c5k})`);
           sendTelegramMessage(msg).then((ok) => {
-            if (ok) trackerDoubleConfirmStore.set(t.address, { at: Date.now(), traders: ft, callouts: fc, callouts5k: c5k });
+            if (ok) trackerDoubleConfirmStore.set(t.address, { at: Date.now(), callouts: fc, callouts5k: c5k });
           }).catch(() => {});
         }
       }
