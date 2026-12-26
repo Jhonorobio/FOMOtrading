@@ -57,11 +57,15 @@ const trackerConfigStore = new JsonStore('tracker_config');
 // Twitter/X users mentioning the CA need >= 20000 followers and the twitter
 // source contributes at most 1 to the count.
 const FOMO_CALL_OUTS_MIN = 2;
+// Special alert: at least one PUMP callout from a user with >= 60000 followers.
+const PUMP_CALLOUT_60K_MIN = 60000;
 // Minimum market cap for callout-based tracker alerts (30K USD).
 const MARKET_CAP_MIN = 30000;
 // Dedup for the ONLY tracker alert: fires when there are >= 2 distinct users
 // with callouts (FOMO >= 5k, PUMP >= 9k, tweets >= 20k followers).
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
+// Dedup for the SPECIAL "PUMP callout 60k+" alert (independent of the above).
+const trackerPump60kStore = new JsonStore('tracker_pump60k_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
   calloutAxiomMin: 2,
@@ -654,6 +658,7 @@ async function main() {
         // Los callouts se refrescan aquí y se reusan en la regla de esta
         // misma pasada.
         let fomoCallouts = t.fomoCallouts || 0;
+        let maxPumpFollowers = 0;
         let calloutsRefreshed = false;
         if (ageMinutes != null && ageMinutes <= 120) {
           if (fomoCallouts < FOMO_CALL_OUTS_MIN) {
@@ -661,6 +666,7 @@ async function main() {
               const res = await fetchTrackerCallouts(t.address);
               if (res) {
                 fomoCallouts = res.count || 0;
+                maxPumpFollowers = res.maxPumpFollowers || 0;
                 updateDetectedTokenFomoCallouts(t.address, fomoCallouts);
               }
               calloutsRefreshed = true;
@@ -673,19 +679,37 @@ async function main() {
         // ── Resolve fresh callout counts (fetch only when needed) ──
         let fc = fomoCallouts;
         const doubleDone = !!trackerDoubleConfirmStore.get(t.address);
+        const pump60kDone = !!trackerPump60kStore.get(t.address);
 
-        if (!calloutsRefreshed && !doubleDone) {
-          if (fc < FOMO_CALL_OUTS_MIN) {
-            try {
-              const res = await fetchTrackerCallouts(t.address);
-              if (res) {
-                fc = res.count || 0;
-                updateDetectedTokenFomoCallouts(t.address, fc);
-              }
-            } catch (err) {
-              console.error('[tracker-bg] callouts fetch failed:', err.message);
+        // Fetch while either alert is still pending: the main alert needs the
+        // count, the special alert needs the PUMP follower max.
+        if (!calloutsRefreshed && (fc < FOMO_CALL_OUTS_MIN || !pump60kDone)) {
+          try {
+            const res = await fetchTrackerCallouts(t.address);
+            if (res) {
+              fc = res.count || 0;
+              maxPumpFollowers = res.maxPumpFollowers || 0;
+              updateDetectedTokenFomoCallouts(t.address, fc);
             }
+          } catch (err) {
+            console.error('[tracker-bg] callouts fetch failed:', err.message);
           }
+        }
+
+        // ── Alerta especial: callout PUMP con 60k+ seguidores (independiente) ──
+        if (!pump60kDone && maxPumpFollowers >= PUMP_CALLOUT_60K_MIN) {
+          const msg = `🐋 <b>TRACKER · PUMP CALLOUT · callout PUMP con ${maxPumpFollowers} seguidores</b>\n` +
+            `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+            (t.name ? `Name: ${t.name}\n` : '') +
+            `Address: <code>${t.address}</code>\n` +
+            `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
+            trackerChannelsLine(t.address) +
+            `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+            `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
+          console.log(`[tracker-bg] pump-60k alert: ${t.symbol || t.address.slice(0, 8)} (${maxPumpFollowers} followers)`);
+          sendTelegramMessage(msg).then((ok) => {
+            if (ok) trackerPump60kStore.set(t.address, { at: Date.now(), followers: maxPumpFollowers });
+          }).catch(() => {});
         }
 
         const calloutsOk = fc >= FOMO_CALL_OUTS_MIN;

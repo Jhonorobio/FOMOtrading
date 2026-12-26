@@ -67,9 +67,10 @@ async function fetchTweetList(address, useProxy) {
  *  - Twitter/X tweets mentioning the token CA: users need >= 20000 followers
  *    (counts the `user` of each tweet, including retweets; the twitter source
  *     contributes AT MOST 1 to the total count, no matter how many users)
- * Returns { count } or null if all requests fail.
+ * Returns { count, maxPumpFollowers } or null if all requests fail.
  * count = distinct GMGN users (+1 max from twitter, deduped by handle so a
  *         user already counted via GMGN callouts is not added twice)
+ * maxPumpFollowers = highest follower count among PUMP callout authors
  */
 export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
   try {
@@ -104,6 +105,16 @@ export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
       }
     }
 
+    // Highest follower count among PUMP callout authors (used by the
+    // special "PUMP callout 60k+" alert).
+    let maxPumpFollowers = 0;
+    if (pumpList) {
+      for (const c of pumpList) {
+        const f = (c.author || {}).followers || 0;
+        if (f > maxPumpFollowers) maxPumpFollowers = f;
+      }
+    }
+
     // Twitter/X mentions of the token CA (>= 20k followers). The tweet's
     // `user` counts — in a retweet that is the retweeter, not the author.
     // Kept separate: the twitter source adds AT MOST 1 to the total count.
@@ -132,7 +143,7 @@ export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
       }
     }
 
-    return { count };
+    return { count, maxPumpFollowers };
   } catch (err) {
     console.warn(formatGmgnError(err, address));
     return null;
