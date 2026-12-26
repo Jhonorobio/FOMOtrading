@@ -65,10 +65,11 @@ async function fetchTweetList(address, useProxy) {
  *  - GMGN "fomo" callouts: callers need >= 1000 followers
  *  - GMGN "pump" callouts: callers need >= 9000 followers
  *  - Twitter/X tweets mentioning the token CA: users need >= 20000 followers
- *    (counts the `user` of each tweet, including retweets)
+ *    (counts the `user` of each tweet, including retweets; the twitter source
+ *     contributes AT MOST 1 to the total count, no matter how many users)
  * Returns { count, has5kFollower } or null if all requests fail.
- * count = DISTINCT users across all sources (same author counts once,
- *         matched by handle: GMGN handle vs Twitter screen_name)
+ * count = distinct GMGN users (+1 max from twitter, deduped by handle so a
+ *         user already counted via GMGN callouts is not added twice)
  * has5kFollower = true if at least one counted user has >= 5000 followers
  */
 export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
@@ -79,16 +80,14 @@ export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
       fetchTweetList(address, useProxy),
     ]);
 
-    // Merge all sources: distinct authors, each counted once.
+    // GMGN callout authors (fomo >= 1k followers, pump >= 9k followers).
     const uniqueAuthors = new Map(); // authorKey -> followers
     let anyOk = false;
-    const addAuthor = (key, followers, minFollowers) => {
-      if (!key || !Number.isFinite(followers) || followers < minFollowers) return;
-      const prev = uniqueAuthors.get(key);
-      if (prev === undefined || followers > prev) uniqueAuthors.set(key, followers);
+    const addAuthor = (map, key, followers) => {
+      if (!key || !Number.isFinite(followers)) return;
+      const prev = map.get(key);
+      if (prev === undefined || followers > prev) map.set(key, followers);
     };
-
-    // GMGN callouts (fomo >= 1k followers, pump >= 9k followers).
     const gmgnSources = [
       { list: fomoList, minFollowers: CALLOUT_SOURCES[0].minFollowers },
       { list: pumpList, minFollowers: CALLOUT_SOURCES[1].minFollowers },
@@ -100,32 +99,50 @@ export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
         const author = c.author || {};
         const handle = (author.handle || '').toLowerCase();
         const key = handle ? `x:${handle}` : `gmgn:${author.id || author.name || ''}`;
-        addAuthor(key, author.followers || 0, src.minFollowers);
+        const followers = author.followers || 0;
+        if (followers < src.minFollowers) continue;
+        addAuthor(uniqueAuthors, key, followers);
       }
     }
 
     // Twitter/X mentions of the token CA (>= 20k followers). The tweet's
     // `user` counts — in a retweet that is the retweeter, not the author.
+    // Kept separate: the twitter source adds AT MOST 1 to the total count.
+    const twitterAuthors = new Map(); // authorKey -> followers
     if (tweets) {
       anyOk = true;
       for (const item of tweets) {
         const u = item.user || {};
         const handle = (u.screen_name || '').toLowerCase();
         const key = handle ? `x:${handle}` : `tw:${u.twitter_user_id || ''}`;
-        addAuthor(key, u.followers || 0, TWITTER_MIN_FOLLOWERS);
+        const followers = u.followers || 0;
+        if (followers < TWITTER_MIN_FOLLOWERS) continue;
+        addAuthor(twitterAuthors, key, followers);
       }
     }
 
     if (!anyOk) return null;
 
-    let has5kFollower = false;
-    for (const followers of uniqueAuthors.values()) {
-      if (followers >= 5000) {
-        has5kFollower = true;
+    // Total: GMGN authors + at most 1 from twitter (only if that user is not
+    // already counted via a GMGN callout).
+    let count = uniqueAuthors.size;
+    for (const key of twitterAuthors.keys()) {
+      if (!uniqueAuthors.has(key)) {
+        count += 1;
         break;
       }
     }
-    return { count: uniqueAuthors.size, has5kFollower };
+
+    let has5kFollower = twitterAuthors.size > 0;
+    if (!has5kFollower) {
+      for (const followers of uniqueAuthors.values()) {
+        if (followers >= 5000) {
+          has5kFollower = true;
+          break;
+        }
+      }
+    }
+    return { count, has5kFollower };
   } catch (err) {
     console.warn(formatGmgnError(err, address));
     return null;

@@ -53,14 +53,17 @@ const TELEGRAM_NOTIFY_TTL_HOURS = (() => {
 // Tracker filter config — stored in server/data/tracker_config.json
 const trackerConfigStore = new JsonStore('tracker_config');
 // Distinct users with callouts needed to fire the alert.
-// FOMO callers need >= 1000 followers; PUMP callers need >= 9000 followers.
+// FOMO callers need >= 1000 followers; PUMP callers need >= 9000 followers;
+// Twitter/X users mentioning the CA need >= 20000 followers and the twitter
+// source contributes at most 1 to the count.
 const FOMO_CALL_OUTS_MIN = 2;
 // At least one of those callers must have >= 5000 followers.
 const FOMO_CALL_OUTS_5K_MIN = 1;
 // Minimum market cap for callout-based tracker alerts (30K USD).
 const MARKET_CAP_MIN = 30000;
 // Dedup for the ONLY tracker alert: fires when there are >= 2 distinct users
-// with callouts (FOMO >= 1k followers, PUMP >= 9k) and at least one with 5k+.
+// with callouts (FOMO >= 1k, PUMP >= 9k, tweets >= 20k followers) and at
+// least one with 5k+.
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
@@ -686,7 +689,7 @@ async function main() {
 
         // ── ÚNICA alerta del tracker: solo callouts (FOMO ≥ 1k + PUMP ≥ 9k) ──
         if (calloutsOk && !doubleDone) {
-          const msg = `⚡ <b>TRACKER · CALLOUTS · ${fc}+ usuarios con callouts FOMO (≥ 1k seguidores) o PUMP (≥ 9k seguidores), 1 con 5k+</b>\n` +
+          const msg = `⚡ <b>TRACKER · CALLOUTS · ${fc}+ usuarios: callouts FOMO (≥ 1k) / PUMP (≥ 9k) / tweets con la CA (≥ 20k, máx 1), 1 con 5k+</b>\n` +
             `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
             (t.name ? `Name: ${t.name}\n` : '') +
             `Address: <code>${t.address}</code>\n` +
