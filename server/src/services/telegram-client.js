@@ -61,9 +61,10 @@ export async function fetchFomoTraders(address, { useProxy = false } = {}) {
 
 /**
  * Fetch FOMO callouts count from GMGN API.
- * Returns { count, has1kFollower } or null on failure.
- * count = number of DISTINCT users with FOMO callouts (same author counts once)
- * has1kFollower = true if at least one of those users has >= 1000 followers
+ * Returns { count, has5kFollower } or null on failure.
+ * count = number of DISTINCT users with FOMO callouts who have >= 1000
+ *         followers (same author counts once; authors below 1k are ignored)
+ * has5kFollower = true if at least one of those users has >= 5000 followers
  */
 export async function fetchFomoCallouts(address, { useProxy = false } = {}) {
   try {
@@ -76,25 +77,28 @@ export async function fetchFomoCallouts(address, { useProxy = false } = {}) {
     const data = await resp.json();
     if (data.code !== 0 || !data.data?.list) return null;
 
-    // Count callouts from DISTINCT users: the same author calling out several
-    // times only counts once (like FOMO traders, which are unique wallets).
+    // Count callouts from DISTINCT users with >= 1000 followers: the same
+    // author calling out several times only counts once, and authors below
+    // 1k followers don't count at all.
     const uniqueAuthors = new Map(); // authorKey -> followers
     for (const c of data.data.list) {
       const author = c.author || {};
       const key = author.id || author.handle || author.name || null;
       if (!key) continue;
+      const followers = author.followers || 0;
+      if (followers < 1000) continue;
       if (!uniqueAuthors.has(key)) {
-        uniqueAuthors.set(key, author.followers || 0);
+        uniqueAuthors.set(key, followers);
       }
     }
-    let has1kFollower = false;
+    let has5kFollower = false;
     for (const followers of uniqueAuthors.values()) {
-      if (followers >= 1000) {
-        has1kFollower = true;
+      if (followers >= 5000) {
+        has5kFollower = true;
         break;
       }
     }
-    return { count: uniqueAuthors.size, has1kFollower };
+    return { count: uniqueAuthors.size, has5kFollower };
   } catch (err) {
     console.warn(formatGmgnError(err, address));
     return null;
