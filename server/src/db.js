@@ -554,11 +554,21 @@ export function updateDetectedTokenFomoTraders(address, count) {
   stmt.free();
 }
 
-export function updateDetectedTokenFomoCallouts(address, count, callouts5k) {
+export function updateDetectedTokenFomoCallouts(address, count) {
   const d = requireDb();
   dirty = true;
-  const stmt = d.prepare('UPDATE telegram_detected_tokens SET callout_fomo = ?, fomo_callouts_5k = ? WHERE address = ?');
-  stmt.run([count, callouts5k, address]);
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET callout_fomo = ? WHERE address = ?');
+  stmt.run([count, address]);
+  stmt.free();
+}
+
+// Zero the stored callout counter so the tracker refetches it (used once
+// when the follower thresholds change).
+export function resetDetectedTokenCalloutCounts() {
+  const d = requireDb();
+  dirty = true;
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET callout_fomo = 0');
+  stmt.run();
   stmt.free();
 }
 

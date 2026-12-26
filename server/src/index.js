@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomoCallouts, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomoCallouts, resetDetectedTokenCalloutCounts, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -53,17 +53,14 @@ const TELEGRAM_NOTIFY_TTL_HOURS = (() => {
 // Tracker filter config — stored in server/data/tracker_config.json
 const trackerConfigStore = new JsonStore('tracker_config');
 // Distinct users with callouts needed to fire the alert.
-// FOMO callers need >= 1000 followers; PUMP callers need >= 9000 followers;
+// FOMO callers need >= 5000 followers; PUMP callers need >= 9000 followers;
 // Twitter/X users mentioning the CA need >= 20000 followers and the twitter
 // source contributes at most 1 to the count.
 const FOMO_CALL_OUTS_MIN = 2;
-// At least one of those callers must have >= 5000 followers.
-const FOMO_CALL_OUTS_5K_MIN = 1;
 // Minimum market cap for callout-based tracker alerts (30K USD).
 const MARKET_CAP_MIN = 30000;
 // Dedup for the ONLY tracker alert: fires when there are >= 2 distinct users
-// with callouts (FOMO >= 1k, PUMP >= 9k, tweets >= 20k followers) and at
-// least one with 5k+.
+// with callouts (FOMO >= 5k, PUMP >= 9k, tweets >= 20k followers).
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
@@ -591,6 +588,16 @@ async function main() {
 
   flushDb();
 
+  // One-time: los umbrales de seguidores de callouts cambiaron (FOMO 1k -> 5k).
+  // Los conteos guardados con las reglas viejas se limpian una vez para que el
+  // tracker los refresque con las reglas nuevas.
+  const calloutsRulesStore = new JsonStore('tracker_callouts_rules');
+  if (!calloutsRulesStore.get('fomo_min_5k')) {
+    resetDetectedTokenCalloutCounts();
+    calloutsRulesStore.set('fomo_min_5k', true);
+    console.log('[main] callout counts reset for the new follower thresholds (FOMO >= 5k)');
+  }
+
 
   // Pulse Migrated (trenchers.ai): DESACTIVADO. Sin polling, sin llamadas a trenchers.ai,
   // sin llamadas a GMGN y sin notificaciones de Telegram.
@@ -647,16 +654,14 @@ async function main() {
         // Los callouts se refrescan aquí y se reusan en la regla de esta
         // misma pasada.
         let fomoCallouts = t.fomoCallouts || 0;
-        let fomoCallouts5k = t.fomoCallouts_5k || 0;
         let calloutsRefreshed = false;
         if (ageMinutes != null && ageMinutes <= 120) {
-          if (fomoCallouts < FOMO_CALL_OUTS_MIN || fomoCallouts5k < FOMO_CALL_OUTS_5K_MIN) {
+          if (fomoCallouts < FOMO_CALL_OUTS_MIN) {
             try {
               const res = await fetchTrackerCallouts(t.address);
               if (res) {
                 fomoCallouts = res.count || 0;
-                fomoCallouts5k = res.has5kFollower ? 1 : 0;
-                updateDetectedTokenFomoCallouts(t.address, fomoCallouts, fomoCallouts5k);
+                updateDetectedTokenFomoCallouts(t.address, fomoCallouts);
               }
               calloutsRefreshed = true;
             } catch (err) {
@@ -667,17 +672,15 @@ async function main() {
 
         // ── Resolve fresh callout counts (fetch only when needed) ──
         let fc = fomoCallouts;
-        let c5k = fomoCallouts5k;
         const doubleDone = !!trackerDoubleConfirmStore.get(t.address);
 
         if (!calloutsRefreshed && !doubleDone) {
-          if (fc < FOMO_CALL_OUTS_MIN || c5k < FOMO_CALL_OUTS_5K_MIN) {
+          if (fc < FOMO_CALL_OUTS_MIN) {
             try {
               const res = await fetchTrackerCallouts(t.address);
               if (res) {
                 fc = res.count || 0;
-                c5k = res.has5kFollower ? 1 : 0;
-                updateDetectedTokenFomoCallouts(t.address, fc, c5k);
+                updateDetectedTokenFomoCallouts(t.address, fc);
               }
             } catch (err) {
               console.error('[tracker-bg] callouts fetch failed:', err.message);
@@ -685,22 +688,22 @@ async function main() {
           }
         }
 
-        const calloutsOk = fc >= FOMO_CALL_OUTS_MIN && c5k >= FOMO_CALL_OUTS_5K_MIN;
+        const calloutsOk = fc >= FOMO_CALL_OUTS_MIN;
 
-        // ── ÚNICA alerta del tracker: solo callouts (FOMO ≥ 1k + PUMP ≥ 9k) ──
+        // ── ÚNICA alerta del tracker: solo callouts (FOMO ≥ 5k + PUMP ≥ 9k) ──
         if (calloutsOk && !doubleDone) {
-          const msg = `⚡ <b>TRACKER · CALLOUTS · ${fc}+ usuarios: callouts FOMO (≥ 1k) / PUMP (≥ 9k) / tweets con la CA (≥ 20k, máx 1), 1 con 5k+</b>\n` +
+          const msg = `⚡ <b>TRACKER · CALLOUTS · ${fc}+ usuarios: callouts FOMO (≥ 5k) / PUMP (≥ 9k) / tweets con la CA (≥ 20k, máx 1)</b>\n` +
             `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
             (t.name ? `Name: ${t.name}\n` : '') +
             `Address: <code>${t.address}</code>\n` +
             `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
             trackerChannelsLine(t.address) +
-            `Callouts (usuarios distintos): ${fc} | 5k+ seguidores: ${c5k > 0 ? 'yes' : 'no'}\n` +
+            `Callouts (usuarios distintos): ${fc}\n` +
             `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
             `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-          console.log(`[tracker-bg] callouts alert: ${t.symbol || t.address.slice(0, 8)} (C:${fc} C5K:${c5k})`);
+          console.log(`[tracker-bg] callouts alert: ${t.symbol || t.address.slice(0, 8)} (C:${fc})`);
           sendTelegramMessage(msg).then((ok) => {
-            if (ok) trackerDoubleConfirmStore.set(t.address, { at: Date.now(), callouts: fc, callouts5k: c5k });
+            if (ok) trackerDoubleConfirmStore.set(t.address, { at: Date.now(), callouts: fc });
           }).catch(() => {});
         }
       }
