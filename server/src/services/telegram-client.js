@@ -25,7 +25,7 @@ import { getActiveProxyUrl } from '../http-client.js';
 
 
 // ============================================
-// CALLOUTS (FOMO + PUMP)
+// CALLOUTS (FOMO + PUMP + TWITTER)
 // ============================================
 
 // GMGN callout sources for the tracker alert and their minimum followers.
@@ -33,6 +33,8 @@ const CALLOUT_SOURCES = [
   { platforms: 'fomo', minFollowers: 1000 },
   { platforms: 'pump', minFollowers: 9000 },
 ];
+// Minimum followers for a Twitter/X user mentioning the token CA to count.
+const TWITTER_MIN_FOLLOWERS = 20000;
 
 async function fetchCalloutList(address, platforms, useProxy) {
   const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=${platforms}&limit=100&holding_usd_min=1000`;
@@ -46,38 +48,74 @@ async function fetchCalloutList(address, platforms, useProxy) {
   return data.data.list;
 }
 
+async function fetchTweetList(address, useProxy) {
+  const url = `https://gmgn.ai/vas/api/v1/twitter/token/search?keyword=${address}&limit=100`;
+  const resp = await gmgnGet(url, { useProxy });
+  if (resp.status !== 200) {
+    console.warn(`[telegram-client] GMGN twitter search fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
+    return null;
+  }
+  const data = await resp.json();
+  if (data.code !== 0 || !Array.isArray(data.data)) return null;
+  return data.data;
+}
+
 /**
- * Fetch tracker callouts from GMGN API (two sources combined):
- *  - platform "fomo": callers need >= 1000 followers to count
- *  - platform "pump": callers need >= 9000 followers to count
- * Returns { count, has5kFollower } or null if both requests fail.
- * count = DISTINCT users across both sources (same author counts once)
+ * Fetch tracker callouts from three sources combined:
+ *  - GMGN "fomo" callouts: callers need >= 1000 followers
+ *  - GMGN "pump" callouts: callers need >= 9000 followers
+ *  - Twitter/X tweets mentioning the token CA: users need >= 20000 followers
+ *    (counts the `user` of each tweet, including retweets)
+ * Returns { count, has5kFollower } or null if all requests fail.
+ * count = DISTINCT users across all sources (same author counts once,
+ *         matched by handle: GMGN handle vs Twitter screen_name)
  * has5kFollower = true if at least one counted user has >= 5000 followers
  */
 export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
   try {
-    const results = await Promise.all(
-      CALLOUT_SOURCES.map((src) => fetchCalloutList(address, src.platforms, useProxy))
-    );
+    const [fomoList, pumpList, tweets] = await Promise.all([
+      fetchCalloutList(address, CALLOUT_SOURCES[0].platforms, useProxy),
+      fetchCalloutList(address, CALLOUT_SOURCES[1].platforms, useProxy),
+      fetchTweetList(address, useProxy),
+    ]);
 
-    // Merge both sources: distinct authors, each counted once, applying the
-    // per-source follower threshold (fomo >= 1k, pump >= 9k).
+    // Merge all sources: distinct authors, each counted once.
     const uniqueAuthors = new Map(); // authorKey -> followers
     let anyOk = false;
-    CALLOUT_SOURCES.forEach((src, i) => {
-      const list = results[i];
-      if (!list) return;
+    const addAuthor = (key, followers, minFollowers) => {
+      if (!key || !Number.isFinite(followers) || followers < minFollowers) return;
+      const prev = uniqueAuthors.get(key);
+      if (prev === undefined || followers > prev) uniqueAuthors.set(key, followers);
+    };
+
+    // GMGN callouts (fomo >= 1k followers, pump >= 9k followers).
+    const gmgnSources = [
+      { list: fomoList, minFollowers: CALLOUT_SOURCES[0].minFollowers },
+      { list: pumpList, minFollowers: CALLOUT_SOURCES[1].minFollowers },
+    ];
+    for (const src of gmgnSources) {
+      if (!src.list) continue;
       anyOk = true;
-      for (const c of list) {
+      for (const c of src.list) {
         const author = c.author || {};
-        const key = author.id || author.handle || author.name || null;
-        if (!key) continue;
-        const followers = author.followers || 0;
-        if (followers < src.minFollowers) continue;
-        const prev = uniqueAuthors.get(key);
-        if (prev === undefined || followers > prev) uniqueAuthors.set(key, followers);
+        const handle = (author.handle || '').toLowerCase();
+        const key = handle ? `x:${handle}` : `gmgn:${author.id || author.name || ''}`;
+        addAuthor(key, author.followers || 0, src.minFollowers);
       }
-    });
+    }
+
+    // Twitter/X mentions of the token CA (>= 20k followers). The tweet's
+    // `user` counts — in a retweet that is the retweeter, not the author.
+    if (tweets) {
+      anyOk = true;
+      for (const item of tweets) {
+        const u = item.user || {};
+        const handle = (u.screen_name || '').toLowerCase();
+        const key = handle ? `x:${handle}` : `tw:${u.twitter_user_id || ''}`;
+        addAuthor(key, u.followers || 0, TWITTER_MIN_FOLLOWERS);
+      }
+    }
+
     if (!anyOk) return null;
 
     let has5kFollower = false;
@@ -127,13 +165,39 @@ const TRACKED_CHANNELS = ['2270552242', '2589360530'];
 
 // CycleTLS instance for GMGN (Cloudflare-protected)
 let gmgnCycleTLS = null;
+// initCycleTLS debe UNA sola vez: si se llama en paralelo (Promise.all de
+// fetches), las llamadas extras devuelven la instancia antes de que su
+// WebSocket esté listo y todos los requests fallan. Se comparte la promesa.
+let gmgnCycleTLSPromise = null;
+// Puerto para la instancia de cycletls. Si el WS se cae, se rota el puerto
+// para crear una instancia fresca en vez de heredar la rota.
+let gmgnCycleTLSPort = 9119;
 
 async function getGmgnCycleTLS() {
   if (!gmgnCycleTLS) {
-    const initCycleTLS = (await import('cycletls')).default;
-    gmgnCycleTLS = await initCycleTLS();
+    if (!gmgnCycleTLSPromise) {
+      const port = gmgnCycleTLSPort;
+      gmgnCycleTLSPromise = (async () => {
+        const initCycleTLS = (await import('cycletls')).default;
+        return await initCycleTLS({ port });
+      })();
+      gmgnCycleTLSPromise.catch(() => { gmgnCycleTLSPromise = null; });
+    }
+    gmgnCycleTLS = await gmgnCycleTLSPromise;
   }
   return gmgnCycleTLS;
+}
+
+// Si el WebSocket de cycletls murió, el cliente queda inútil para siempre
+// (no se reconecta solo). Se descarta la instancia y se crea una nueva.
+async function resetGmgnCycleTLS() {
+  const old = gmgnCycleTLS;
+  gmgnCycleTLS = null;
+  gmgnCycleTLSPromise = null;
+  gmgnCycleTLSPort += 1;
+  if (old) {
+    try { await old.exit(); } catch { /* instancia ya muerta */ }
+  }
 }
 
 /* ---------------- GMGN: proxy opcional por llamada ---------------- */
@@ -181,7 +245,6 @@ async function gmgnGet(url, { useProxy = false } = {}) {
 }
 
 async function gmgnRequest(url, proxy) {
-  const client = await getGmgnCycleTLS();
   const options = {
     client: 'chrome131',
     headers: {
@@ -191,7 +254,21 @@ async function gmgnRequest(url, proxy) {
     },
   };
   if (proxy) options.proxy = proxy;
-  return client(url, options, 'GET');
+  const send = async () => {
+    const client = await getGmgnCycleTLS();
+    return client(url, options, 'GET');
+  };
+  try {
+    return await send();
+  } catch (err) {
+    // WS de cycletls caído: reiniciar la instancia y reintentar una vez.
+    if (String(err?.message || '').includes('WebSocket server not connected')) {
+      console.warn('[telegram-client] CycleTLS WS caído, se reinicia y se reintenta');
+      await resetGmgnCycleTLS();
+      return send();
+    }
+    throw err;
+  }
 }
 
 function loadSession() {
