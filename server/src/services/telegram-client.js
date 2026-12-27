@@ -84,7 +84,10 @@ async function fetchCalloutList(address, platforms, useProxy) {
  * Fetch tracker callouts from GMGN (FOMO + PUMP):
  *  - "fomo": distinct callout authors with >= 10000 followers
  *  - "pump": any callout author with >= 30000 followers
- * Returns { fomoCallouts, hasPump30k } or null if both requests fail.
+ * Returns { fomoCallouts, hasPump30k, pumpAuthors } or null if both fail.
+ * pumpAuthors = distinct PUMP callout authors with their follower count and
+ *               how many times they called out this token (for the
+ *               "PUMP repetido" alert).
  */
 export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
   try {
@@ -110,13 +113,26 @@ export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
       }
     }
 
-    // Highest follower count among PUMP callout authors (30k threshold).
+    // PUMP callout authors with their callout count + highest follower
+    // count overall (30k threshold for the triple condition).
     let maxPumpFollowers = 0;
+    const pumpAuthorMap = new Map(); // key -> { key, handle, followers, count }
     if (pumpList) {
       anyOk = true;
       for (const c of pumpList) {
-        const f = (c.author || {}).followers || 0;
-        if (f > maxPumpFollowers) maxPumpFollowers = f;
+        const author = c.author || {};
+        const followers = author.followers || 0;
+        if (followers > maxPumpFollowers) maxPumpFollowers = followers;
+        const handle = (author.handle || '').toLowerCase();
+        const key = handle || author.id || author.name || null;
+        if (!key) continue;
+        const prev = pumpAuthorMap.get(key);
+        if (prev) {
+          prev.count += 1;
+          if (followers > prev.followers) prev.followers = followers;
+        } else {
+          pumpAuthorMap.set(key, { key, handle: author.handle || '', followers, count: 1 });
+        }
       }
     }
 
@@ -124,6 +140,7 @@ export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
     return {
       fomoCallouts,
       hasPump30k: maxPumpFollowers >= CALLOUT_SOURCES[1].minFollowers,
+      pumpAuthors: [...pumpAuthorMap.values()],
     };
   } catch (err) {
     console.warn(formatGmgnError(err, address));

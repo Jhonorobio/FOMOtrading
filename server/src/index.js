@@ -61,6 +61,12 @@ const trackerConfigStore = new JsonStore('tracker_config');
 const MARKET_CAP_MIN = 30000;
 // Dedup for the ONLY tracker alert (triple condition).
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
+// "PUMP repetido" alert: the SAME user (>= 60000 followers) with >= 5 PUMP
+// callouts on the token. Notifies the first time the threshold is reached and
+// then AGAIN on every new callout from that user on that token.
+const PUMP_REPEAT_MIN_FOLLOWERS = 60000;
+const PUMP_REPEAT_MIN_CALLOUTS = 5;
+const trackerPumpRepeatStore = new JsonStore('tracker_pump_repeat_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
   calloutAxiomMin: 2,
@@ -656,28 +662,53 @@ async function main() {
         let p30k = (t.pumpCallout30k || 0) > 0;   // PUMP callout >= 30k followers
         const doubleDone = !!trackerDoubleConfirmStore.get(t.address);
 
-        // Fetch only while the triple condition is still pending.
-        const mainStoredOk = ft >= 1 && fc >= 1 && p30k;
+        // Los callouts se consultan SIEMPRE: la alerta de PUMP repetido debe
+        // detectar callouts nuevos de un usuario aunque la triple ya se haya
+        // disparado (el token se borra a los 180min). Los trades solo se
+        // consultan mientras la triple siga pendiente.
         const needTraders = !doubleDone && ft < 1;
-        const needCallouts = !doubleDone && !mainStoredOk;
-        if (needTraders || needCallouts) {
-          try {
-            const [trRes, coRes] = await Promise.all([
-              needTraders ? fetchFomoTraders(t.address) : null,
-              needCallouts ? fetchTrackerCallouts(t.address) : null,
-            ]);
-            if (trRes) {
-              ft = trRes.count || 0;
-              updateDetectedTokenFomoTraders(t.address, ft);
-            }
-            if (coRes) {
-              fc = coRes.fomoCallouts || 0;
-              p30k = !!coRes.hasPump30k;
-              updateDetectedTokenFomoCallouts(t.address, fc, p30k);
-            }
-          } catch (err) {
-            console.error('[tracker-bg] FOMO fetch failed:', err.message);
+        try {
+          const [trRes, coRes] = await Promise.all([
+            needTraders ? fetchFomoTraders(t.address) : null,
+            fetchTrackerCallouts(t.address),
+          ]);
+          if (trRes) {
+            ft = trRes.count || 0;
+            updateDetectedTokenFomoTraders(t.address, ft);
           }
+          if (coRes) {
+            fc = coRes.fomoCallouts || 0;
+            p30k = !!coRes.hasPump30k;
+            updateDetectedTokenFomoCallouts(t.address, fc, p30k);
+
+            // ── Alerta PUMP REPETIDO: mismo usuario 60k+ con 5+ callouts ──
+            // Primera vez que llega a 5 → notifica; después, cada callout
+            // nuevo del mismo usuario → vuelve a notificar.
+            const repeatData = trackerPumpRepeatStore.get(t.address) || {};
+            const repeatAuthors = { ...(repeatData.authors || {}) };
+            for (const a of (coRes.pumpAuthors || [])) {
+              if (a.followers < PUMP_REPEAT_MIN_FOLLOWERS) continue;
+              if (a.count < PUMP_REPEAT_MIN_CALLOUTS) continue;
+              const notified = repeatAuthors[a.key] || 0;
+              if (a.count <= notified) continue;
+              repeatAuthors[a.key] = a.count;
+              const who = a.handle ? `@${a.handle}` : a.key.slice(0, 12);
+              const msg = `🔁 <b>TRACKER · PUMP REPETIDO · ${who} tiene ${a.count} callouts PUMP sobre el token (60k+ seguidores)</b>\n` +
+                `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+                (t.name ? `Name: ${t.name}\n` : '') +
+                `Address: <code>${t.address}</code>\n` +
+                `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
+                trackerChannelsLine(t.address) +
+                `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+                `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
+              console.log(`[tracker-bg] pump-repeat alert: ${t.symbol || t.address.slice(0, 8)} (${who} x${a.count})`);
+              sendTelegramMessage(msg).then((ok) => {
+                if (ok) trackerPumpRepeatStore.set(t.address, { at: Date.now(), authors: repeatAuthors });
+              }).catch(() => {});
+            }
+          }
+        } catch (err) {
+          console.error('[tracker-bg] FOMO fetch failed:', err.message);
         }
 
         // ── ÚNICA alerta del tracker: las TRES condiciones a la vez ──
