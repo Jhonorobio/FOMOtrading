@@ -63,8 +63,8 @@ const MARKET_CAP_MIN = 30000;
 // Dedup for the ONLY tracker alert (triple condition).
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
 // "PUMP repetido" alert: the SAME user (>= 10000 followers) with >= 6 PUMP
-// callouts on the token. Notifies the first time the threshold is reached and
-// then AGAIN on every new callout from that user on that token.
+// callouts on the token. Notifies ONCE per token+author; a new callout from
+// that same author does NOT notify again.
 const PUMP_REPEAT_MIN_FOLLOWERS = 10000;
 const PUMP_REPEAT_MIN_CALLOUTS = 6;
 const trackerPumpRepeatStore = new JsonStore('tracker_pump_repeat_notified');
@@ -690,15 +690,15 @@ async function main() {
             updateDetectedTokenFomoCallouts(t.address, fc, p30k);
 
             // ── Alerta PUMP REPETIDO: mismo usuario 10k+ con 6+ callouts ──
-            // Primera vez que llega a 5 → notifica; después, cada callout
-            // nuevo del mismo usuario → vuelve a notificar.
+            // Se notifica UNA sola vez por token+autor: aunque siga sumando
+            // callouts, no vuelve a avisar. Otro autor distinto que llegue a 6
+            // sí genera su propia notificación.
             const repeatData = trackerPumpRepeatStore.get(t.address) || {};
             const repeatAuthors = { ...(repeatData.authors || {}) };
             for (const a of (coRes.pumpAuthors || [])) {
               if (a.followers < PUMP_REPEAT_MIN_FOLLOWERS) continue;
               if (a.count < PUMP_REPEAT_MIN_CALLOUTS) continue;
-              const notified = repeatAuthors[a.key] || 0;
-              if (a.count <= notified) continue;
+              if (repeatAuthors[a.key]) continue; // ya se avisó para este token+autor
               repeatAuthors[a.key] = a.count;
               const who = a.handle ? `@${a.handle}` : a.key.slice(0, 12);
               const msg = `🔁 <b>TRACKER · PUMP REPETIDO · ${who} tiene ${a.count} callouts PUMP sobre el token (10k+ seguidores)</b>\n` +
@@ -711,7 +711,11 @@ async function main() {
                 `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
               console.log(`[tracker-bg] pump-repeat alert: ${t.symbol || t.address.slice(0, 8)} (${who} x${a.count})`);
               sendTelegramMessage(msg).then((ok) => {
-                if (ok) trackerPumpRepeatStore.set(t.address, { at: Date.now(), authors: repeatAuthors });
+                if (!ok) return; // sin envío no hay dedupe: se reintenta en el próximo ciclo
+                const cur = trackerPumpRepeatStore.get(t.address) || {};
+                const authors = { ...(cur.authors || {}) };
+                authors[a.key] = a.count;
+                trackerPumpRepeatStore.set(t.address, { at: Date.now(), authors });
               }).catch(() => {});
             }
           }
