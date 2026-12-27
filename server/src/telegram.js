@@ -4,6 +4,7 @@
  * later) can reuse the same bot, the same message template and the same logs.
  */
 import { JsonStore } from './json-store.js';
+import { all } from './db.js';
 
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
@@ -88,7 +89,31 @@ export function setPhotonNotifyEnabled(on) {
   return !!on;
 }
 
-const PHOTON_USAGE = 'Uso: <code>/photon on</code> | <code>/photon off</code> | <code>/photon</code> (estado)';
+const PHOTON_USAGE = 'Uso: <code>/photon on</code> | <code>/photon off</code> | <code>/photon</code> (estado y tokens)';
+
+/** Lista de los tokens que Photon muestra ahora mismo (photon_active = 1). */
+export function photonTokensList() {
+  try {
+    const total = all("SELECT COUNT(*) c FROM telegram_detected_tokens WHERE photon_active = 1")[0]?.c || 0;
+    if (!total) return '\n\n📊 <b>En Photon ahora: 0 tokens</b>';
+    const LIMIT = 25;
+    const rows = all(
+      'SELECT symbol, address, market_cap_usd, age_minutes FROM telegram_detected_tokens ' +
+      'WHERE photon_active = 1 ORDER BY detected_at DESC LIMIT ?',
+      [LIMIT]
+    );
+    const lines = rows.map((r, i) => {
+      const sym = escapeHtml(r.symbol || r.address.slice(0, 8));
+      const mc = r.market_cap_usd != null ? formatMarketCap(r.market_cap_usd) : '—';
+      const age = r.age_minutes != null ? `${r.age_minutes}m` : '—';
+      return `${i + 1}. <b>${sym}</b> · MK ${mc} · Age ${age}\n<code>${r.address}</code>`;
+    });
+    const more = total > rows.length ? `\n\n…y ${total - rows.length} más` : '';
+    return `\n\n📊 <b>En Photon ahora: ${total} token(es)</b>\n\n${lines.join('\n\n')}${more}`;
+  } catch (err) {
+    return `\n\n(No pude leer los tokens de Photon: ${escapeHtml(err.message)})`;
+  }
+}
 
 /** Maneja un texto entrante. Devuelve true si era un comando nuestro. */
 function handleBotCommand(rawText) {
@@ -111,8 +136,13 @@ function handleBotCommand(rawText) {
     sendTelegramMessage(`🔕 ${statusLine()}.\n${PHOTON_USAGE}`).catch(() => {});
     return true;
   }
-  // Sin argumento o argumento desconocido → estado + uso
-  sendTelegramMessage(`${statusLine()}${arg ? `\n⚠️ Argumento no reconocido: <code>${escapeHtml(arg)}</code>` : ''}\n${PHOTON_USAGE}`).catch(() => {});
+  // Sin argumento → estado + tokens actuales en Photon + uso
+  if (!arg) {
+    sendTelegramMessage(`${statusLine()}${photonTokensList()}\n${PHOTON_USAGE}`).catch(() => {});
+    return true;
+  }
+  // Argumento desconocido → estado + uso
+  sendTelegramMessage(`${statusLine()}\n⚠️ Argumento no reconocido: <code>${escapeHtml(arg)}</code>\n${PHOTON_USAGE}`).catch(() => {});
   return true;
 }
 
