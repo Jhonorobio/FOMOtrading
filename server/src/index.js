@@ -61,11 +61,11 @@ const trackerConfigStore = new JsonStore('tracker_config');
 const MARKET_CAP_MIN = 30000;
 // Dedup for the ONLY tracker alert (triple condition).
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
-// "PUMP repetido" alert: the SAME user (>= 60000 followers) with >= 5 PUMP
+// "PUMP repetido" alert: the SAME user (>= 60000 followers) with >= 6 PUMP
 // callouts on the token. Notifies the first time the threshold is reached and
 // then AGAIN on every new callout from that user on that token.
 const PUMP_REPEAT_MIN_FOLLOWERS = 60000;
-const PUMP_REPEAT_MIN_CALLOUTS = 5;
+const PUMP_REPEAT_MIN_CALLOUTS = 6;
 const trackerPumpRepeatStore = new JsonStore('tracker_pump_repeat_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
