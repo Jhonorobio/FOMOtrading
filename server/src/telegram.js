@@ -3,6 +3,8 @@
  * Extracted from index.js so more than one feed (Mobula now, Photon Graduados
  * later) can reuse the same bot, the same message template and the same logs.
  */
+import { JsonStore } from './json-store.js';
+
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
 
@@ -64,4 +66,98 @@ export function escapeHtml(v) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+/* ────────────────────────────────────────────────────────────────
+ * Comandos del bot (Telegram Bot API getUpdates).
+ * Hoy solo se ENVÍABA mensajes; esto agrega la escucha. Responde
+ * únicamente al chat configurado en TELEGRAM_CHAT_ID: cualquier
+ * otra persona que le escriba al bot se ignora.
+ * ──────────────────────────────────────────────────────────────── */
+
+// Estado de las notificaciones de tokens nuevos en Photon. Default: encendido.
+const photonNotifyStore = new JsonStore('photon_notify');
+
+export function isPhotonNotifyEnabled() {
+  const v = photonNotifyStore.get('enabled');
+  return v === null ? true : !!v;
+}
+
+export function setPhotonNotifyEnabled(on) {
+  photonNotifyStore.set('enabled', !!on);
+  return !!on;
+}
+
+const PHOTON_USAGE = 'Uso: <code>/photon on</code> | <code>/photon off</code> | <code>/photon</code> (estado)';
+
+/** Maneja un texto entrante. Devuelve true si era un comando nuestro. */
+function handleBotCommand(rawText) {
+  const m = String(rawText || '').trim().match(/^\/([a-z0-9_]+)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i);
+  if (!m) return false;
+  const cmd = m[1].toLowerCase();
+  const arg = (m[2] || '').trim().toLowerCase();
+  if (cmd !== 'photon') return false;
+
+  const statusLine = () =>
+    `🔆 Notificaciones de tokens nuevos en Photon: <b>${isPhotonNotifyEnabled() ? 'ACTIVADAS' : 'DESACTIVADAS'}</b>`;
+
+  if (arg === 'on' || arg === 'enable' || arg === '1') {
+    setPhotonNotifyEnabled(true);
+    sendTelegramMessage(`✅ ${statusLine()}.\n${PHOTON_USAGE}`).catch(() => {});
+    return true;
+  }
+  if (arg === 'off' || arg === 'disable' || arg === '0') {
+    setPhotonNotifyEnabled(false);
+    sendTelegramMessage(`🔕 ${statusLine()}.\n${PHOTON_USAGE}`).catch(() => {});
+    return true;
+  }
+  // Sin argumento o argumento desconocido → estado + uso
+  sendTelegramMessage(`${statusLine()}${arg ? `\n⚠️ Argumento no reconocido: <code>${escapeHtml(arg)}</code>` : ''}\n${PHOTON_USAGE}`).catch(() => {});
+  return true;
+}
+
+let commandsLoopRunning = false;
+
+/** Long-polling de getUpdates: escucha los comandos del bot. */
+export function startTelegramBotCommands() {
+  if (!TELEGRAM_BOT_TOKEN) {
+    console.warn('[telegram-bot] sin TELEGRAM_BOT_TOKEN: los comandos (/photon) quedan desactivados');
+    return;
+  }
+  if (commandsLoopRunning) return;
+  commandsLoopRunning = true;
+
+  let offset = 0;
+  const poll = async () => {
+    try {
+      const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates` +
+        `?offset=${offset}&timeout=25&allowed_updates=%5B%22message%22%5D`;
+      const res = await fetch(url);
+      const data = await res.json().catch(() => null);
+      if (data && data.ok) {
+        for (const update of data.result || []) {
+          offset = update.update_id + 1;
+          const msg = update.message;
+          if (!msg || !msg.text) continue;
+          const chatId = String(msg.chat?.id ?? '');
+          if (TELEGRAM_CHAT_ID && chatId !== TELEGRAM_CHAT_ID) {
+            console.log(`[telegram-bot] comando ignorado de chat ${chatId} (no es el chat configurado)`);
+            continue;
+          }
+          try {
+            handleBotCommand(msg.text);
+          } catch (err) {
+            console.error('[telegram-bot] error al manejar comando:', err.message);
+          }
+        }
+      } else if (data && data.description) {
+        console.error('[telegram-bot] getUpdates:', data.description);
+      }
+    } catch (err) {
+      console.error('[telegram-bot] getUpdates error:', err.message);
+    }
+    setTimeout(poll, 1000);
+  };
+  poll();
+  console.log('[telegram-bot] comandos escuchando (getUpdates, solo el chat configurado)');
 }

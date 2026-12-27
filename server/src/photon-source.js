@@ -153,6 +153,7 @@ export async function fetchPhotonGraduated() {
       name: a.name || null,
       marketCapUsd: a.fdv != null ? Number(a.fdv) : null,
       volume24hUsd: a.volume != null ? Number(a.volume) : null,
+      holders: a.holders_count != null ? Number(a.holders_count) : null,
       logo: a.imgUrl || null,
       ageMinutes: a.created_timestamp
         ? Math.round((Date.now() / 1000 - Number(a.created_timestamp)) / 60)
