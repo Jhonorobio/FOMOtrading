@@ -61,10 +61,10 @@ const trackerConfigStore = new JsonStore('tracker_config');
 const MARKET_CAP_MIN = 30000;
 // Dedup for the ONLY tracker alert (triple condition).
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
-// "PUMP repetido" alert: the SAME user (>= 60000 followers) with >= 6 PUMP
+// "PUMP repetido" alert: the SAME user (>= 10000 followers) with >= 6 PUMP
 // callouts on the token. Notifies the first time the threshold is reached and
 // then AGAIN on every new callout from that user on that token.
-const PUMP_REPEAT_MIN_FOLLOWERS = 60000;
+const PUMP_REPEAT_MIN_FOLLOWERS = 10000;
 const PUMP_REPEAT_MIN_CALLOUTS = 6;
 const trackerPumpRepeatStore = new JsonStore('tracker_pump_repeat_notified');
 const DEFAULT_TRACKER_CONFIG = {
@@ -681,7 +681,7 @@ async function main() {
             p30k = !!coRes.hasPump30k;
             updateDetectedTokenFomoCallouts(t.address, fc, p30k);
 
-            // ── Alerta PUMP REPETIDO: mismo usuario 60k+ con 5+ callouts ──
+            // ── Alerta PUMP REPETIDO: mismo usuario 10k+ con 6+ callouts ──
             // Primera vez que llega a 5 → notifica; después, cada callout
             // nuevo del mismo usuario → vuelve a notificar.
             const repeatData = trackerPumpRepeatStore.get(t.address) || {};
@@ -693,7 +693,7 @@ async function main() {
               if (a.count <= notified) continue;
               repeatAuthors[a.key] = a.count;
               const who = a.handle ? `@${a.handle}` : a.key.slice(0, 12);
-              const msg = `🔁 <b>TRACKER · PUMP REPETIDO · ${who} tiene ${a.count} callouts PUMP sobre el token (60k+ seguidores)</b>\n` +
+              const msg = `🔁 <b>TRACKER · PUMP REPETIDO · ${who} tiene ${a.count} callouts PUMP sobre el token (10k+ seguidores)</b>\n` +
                 `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
                 (t.name ? `Name: ${t.name}\n` : '') +
                 `Address: <code>${t.address}</code>\n` +
