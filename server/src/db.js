@@ -148,6 +148,7 @@ const SCHEMA = `
     fomo_traders INTEGER DEFAULT 0,
     fomo_callouts_1k INTEGER DEFAULT 0,
     fomo_callouts_5k INTEGER DEFAULT 0,
+    pump_callout_30k INTEGER DEFAULT 0,
     tracked INTEGER DEFAULT 0,
     filtered INTEGER DEFAULT 0,
     filtered_at INTEGER,
@@ -236,6 +237,9 @@ function migrate() {
     }
     if (!colNames('telegram_detected_tokens').includes('fomo_callouts_5k')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN fomo_callouts_5k INTEGER DEFAULT 0');
+    }
+    if (!colNames('telegram_detected_tokens').includes('pump_callout_30k')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN pump_callout_30k INTEGER DEFAULT 0');
     }
     if (!colNames('telegram_detected_tokens').includes('kol_traders')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN kol_traders INTEGER DEFAULT 0');
@@ -554,20 +558,20 @@ export function updateDetectedTokenFomoTraders(address, count) {
   stmt.free();
 }
 
-export function updateDetectedTokenFomoCallouts(address, count) {
+export function updateDetectedTokenFomoCallouts(address, fomoCount, pump30k) {
   const d = requireDb();
   dirty = true;
-  const stmt = d.prepare('UPDATE telegram_detected_tokens SET callout_fomo = ? WHERE address = ?');
-  stmt.run([count, address]);
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET callout_fomo = ?, pump_callout_30k = ? WHERE address = ?');
+  stmt.run([fomoCount, pump30k ? 1 : 0, address]);
   stmt.free();
 }
 
-// Zero the stored callout counter so the tracker refetches it (used once
-// when the follower thresholds change).
+// Zero the stored callout/trader counters so the tracker refetches them
+// (used once when the thresholds change).
 export function resetDetectedTokenCalloutCounts() {
   const d = requireDb();
   dirty = true;
-  const stmt = d.prepare('UPDATE telegram_detected_tokens SET callout_fomo = 0');
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET callout_fomo = 0, pump_callout_30k = 0, fomo_traders = 0');
   stmt.run();
   stmt.free();
 }
@@ -652,6 +656,7 @@ export function getTrackedTokens(filtered = null) {
     fomoCallouts: r.callout_fomo || 0,
     fomoCallouts_1k: r.fomo_callouts_1k || 0,
     fomoCallouts_5k: r.fomo_callouts_5k || 0,
+    pumpCallout30k: r.pump_callout_30k || 0,
     kolTraders: r.kol_traders || 0,
     communityCallouts: r.community_callouts || 0,
     pumpTraders: r.pump_traders || 0,

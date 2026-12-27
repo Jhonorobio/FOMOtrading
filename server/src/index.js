@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomoCallouts, resetDetectedTokenCalloutCounts, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomoTraders, updateDetectedTokenFomoCallouts, resetDetectedTokenCalloutCounts, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -18,7 +18,7 @@ import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, inva
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
-import { startTelegramClient, fetchTrackerCallouts } from './services/telegram-client.js';
+import { startTelegramClient, fetchFomoTraders, fetchTrackerCallouts } from './services/telegram-client.js';
 import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
@@ -52,17 +52,16 @@ const TELEGRAM_NOTIFY_TTL_HOURS = (() => {
 
 // Tracker filter config — stored in server/data/tracker_config.json
 const trackerConfigStore = new JsonStore('tracker_config');
-// Distinct users with callouts needed to fire the alert.
-// FOMO callers need >= 5000 followers; PUMP callers need >= 9000 followers;
-// Twitter/X users mentioning the CA need >= 20000 followers and the twitter
-// source contributes at most 1 to the count.
-const FOMO_CALL_OUTS_MIN = 2;
+// ── Triple condition for the tracker alert — ALL THREE required ──
+// 1) >= 1 FOMO trade with buy >= $1000
+// 2) >= 1 FOMO callout from a user with >= 10000 followers
+// 3) >= 1 PUMP callout from a user with >= 30000 followers
+// (exact thresholds live in telegram-client.js: FOMO_TRADE_MIN_USD, CALLOUT_SOURCES)
 // Special alert: at least one PUMP callout from a user with >= 60000 followers.
 const PUMP_CALLOUT_60K_MIN = 60000;
 // Minimum market cap for callout-based tracker alerts (30K USD).
 const MARKET_CAP_MIN = 30000;
-// Dedup for the ONLY tracker alert: fires when there are >= 2 distinct users
-// with callouts (FOMO >= 5k, PUMP >= 9k, tweets >= 20k followers).
+// Dedup for the main tracker alert (triple condition).
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
 // Dedup for the SPECIAL "PUMP callout 60k+" alert (independent of the above).
 const trackerPump60kStore = new JsonStore('tracker_pump60k_notified');
@@ -592,14 +591,14 @@ async function main() {
 
   flushDb();
 
-  // One-time: los umbrales de seguidores de callouts cambiaron (FOMO 1k -> 5k).
-  // Los conteos guardados con las reglas viejas se limpian una vez para que el
-  // tracker los refresque con las reglas nuevas.
+  // One-time: las condiciones cambiaron a la triple regla (fomo trade >= $1k,
+  // fomo callout >= 10k, pump callout >= 30k). Los conteos guardados con las
+  // reglas viejas se limpian una vez para que se refresquen.
   const calloutsRulesStore = new JsonStore('tracker_callouts_rules');
-  if (!calloutsRulesStore.get('fomo_min_5k')) {
+  if (!calloutsRulesStore.get('triple_fomo_trade_1k')) {
     resetDetectedTokenCalloutCounts();
-    calloutsRulesStore.set('fomo_min_5k', true);
-    console.log('[main] callout counts reset for the new follower thresholds (FOMO >= 5k)');
+    calloutsRulesStore.set('triple_fomo_trade_1k', true);
+    console.log('[main] callout/trader counts reset for the new triple conditions');
   }
 
 
@@ -653,46 +652,39 @@ async function main() {
           continue;
         }
 
-        // Check if token passes filters (age <= 120min, callouts FOMO/PUMP)
+        // Check if token passes filters (age <= 120min, triple condition)
         const cfg = getTrackerConfig();
-        // Los callouts se refrescan aquí y se reusan en la regla de esta
-        // misma pasada.
-        let fomoCallouts = t.fomoCallouts || 0;
+        // Stored values of the three conditions.
+        let ft = t.fomoTraders || 0;              // FOMO trades >= $1k (unique wallets)
+        let fc = t.fomoCallouts || 0;             // FOMO callout authors >= 10k followers
+        let p30k = (t.pumpCallout30k || 0) > 0;   // PUMP callout >= 30k followers
         let maxPumpFollowers = 0;
-        let calloutsRefreshed = false;
-        if (ageMinutes != null && ageMinutes <= 120) {
-          if (fomoCallouts < FOMO_CALL_OUTS_MIN) {
-            try {
-              const res = await fetchTrackerCallouts(t.address);
-              if (res) {
-                fomoCallouts = res.count || 0;
-                maxPumpFollowers = res.maxPumpFollowers || 0;
-                updateDetectedTokenFomoCallouts(t.address, fomoCallouts);
-              }
-              calloutsRefreshed = true;
-            } catch (err) {
-              console.error('[tracker-bg] callouts fetch failed:', err.message);
-            }
-          }
-        }
-
-        // ── Resolve fresh callout counts (fetch only when needed) ──
-        let fc = fomoCallouts;
         const doubleDone = !!trackerDoubleConfirmStore.get(t.address);
         const pump60kDone = !!trackerPump60kStore.get(t.address);
 
-        // Fetch while either alert is still pending: the main alert needs the
-        // count, the special alert needs the PUMP follower max.
-        if (!calloutsRefreshed && (fc < FOMO_CALL_OUTS_MIN || !pump60kDone)) {
+        // Fetch while anything is pending: the triple condition or the
+        // special 60k alert (which needs a fresh PUMP follower max).
+        const mainStoredOk = ft >= 1 && fc >= 1 && p30k;
+        const needTraders = !doubleDone && ft < 1;
+        const needCallouts = (!doubleDone && !mainStoredOk) || !pump60kDone;
+        if (needTraders || needCallouts) {
           try {
-            const res = await fetchTrackerCallouts(t.address);
-            if (res) {
-              fc = res.count || 0;
-              maxPumpFollowers = res.maxPumpFollowers || 0;
-              updateDetectedTokenFomoCallouts(t.address, fc);
+            const [trRes, coRes] = await Promise.all([
+              needTraders ? fetchFomoTraders(t.address) : null,
+              needCallouts ? fetchTrackerCallouts(t.address) : null,
+            ]);
+            if (trRes) {
+              ft = trRes.count || 0;
+              updateDetectedTokenFomoTraders(t.address, ft);
+            }
+            if (coRes) {
+              fc = coRes.fomoCallouts || 0;
+              maxPumpFollowers = coRes.maxPumpFollowers || 0;
+              p30k = !!coRes.hasPump30k;
+              updateDetectedTokenFomoCallouts(t.address, fc, p30k);
             }
           } catch (err) {
-            console.error('[tracker-bg] callouts fetch failed:', err.message);
+            console.error('[tracker-bg] FOMO fetch failed:', err.message);
           }
         }
 
@@ -712,22 +704,23 @@ async function main() {
           }).catch(() => {});
         }
 
-        const calloutsOk = fc >= FOMO_CALL_OUTS_MIN;
-
-        // ── ÚNICA alerta del tracker: solo callouts (FOMO ≥ 5k + PUMP ≥ 9k) ──
-        if (calloutsOk && !doubleDone) {
-          const msg = `⚡ <b>TRACKER · CALLOUTS · ${fc}+ usuarios: callouts FOMO (≥ 5k) / PUMP (≥ 9k) / tweets con la CA (≥ 20k, máx 1)</b>\n` +
+        // ── Alerta principal: las TRES condiciones a la vez ──
+        const tradersOk = ft >= 1;
+        const fomoCalloutsOk = fc >= 1;
+        const pumpCalloutOk = p30k;
+        if (tradersOk && fomoCalloutsOk && pumpCalloutOk && !doubleDone) {
+          const msg = `⚡ <b>TRACKER · TRIPLE CONFIRMACIÓN · 1+ fomo trade (≥ $1k) + 1+ fomo callout (≥ 10k seguidores) + 1+ pump callout (≥ 30k seguidores)</b>\n` +
             `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
             (t.name ? `Name: ${t.name}\n` : '') +
             `Address: <code>${t.address}</code>\n` +
             `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
             trackerChannelsLine(t.address) +
-            `Callouts (usuarios distintos): ${fc}\n` +
+            `FOMO trades (≥ $1k): ${ft} | FOMO callouts (≥ 10k): ${fc} | PUMP callout 30k+: ${p30k ? 'yes' : 'no'}\n` +
             `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
             `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-          console.log(`[tracker-bg] callouts alert: ${t.symbol || t.address.slice(0, 8)} (C:${fc})`);
+          console.log(`[tracker-bg] triple-confirm alert: ${t.symbol || t.address.slice(0, 8)} (T:${ft} F:${fc} P:${p30k ? 1 : 0})`);
           sendTelegramMessage(msg).then((ok) => {
-            if (ok) trackerDoubleConfirmStore.set(t.address, { at: Date.now(), callouts: fc });
+            if (ok) trackerDoubleConfirmStore.set(t.address, { at: Date.now(), traders: ft, callouts: fc, pump30k: p30k ? 1 : 0 });
           }).catch(() => {});
         }
       }

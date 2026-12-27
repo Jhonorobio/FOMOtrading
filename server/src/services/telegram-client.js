@@ -25,16 +25,48 @@ import { getActiveProxyUrl } from '../http-client.js';
 
 
 // ============================================
-// CALLOUTS (FOMO + PUMP + TWITTER)
+// FOMO TRADERS + CALLOUTS (FOMO + PUMP)
 // ============================================
 
+// Minimum USD for a FOMO trade to count (unique wallets).
+const FOMO_TRADE_MIN_USD = 1000;
 // GMGN callout sources for the tracker alert and their minimum followers.
 const CALLOUT_SOURCES = [
-  { platforms: 'fomo', minFollowers: 5000 },
-  { platforms: 'pump', minFollowers: 9000 },
+  { platforms: 'fomo', minFollowers: 10000 },
+  { platforms: 'pump', minFollowers: 30000 },
 ];
-// Minimum followers for a Twitter/X user mentioning the token CA to count.
-const TWITTER_MIN_FOLLOWERS = 20000;
+
+/**
+ * Fetch FOMO traders count from GMGN API (trades >= $1000 in last 30s).
+ * Returns { count } where count = unique wallets with buy_usd_amount >= 1000,
+ * or null on failure.
+ */
+export async function fetchFomoTraders(address, { useProxy = false } = {}) {
+  try {
+    const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_fomo&min_amount_usd=${FOMO_TRADE_MIN_USD}&limit=100`;
+    const resp = await gmgnGet(url, { useProxy });
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN FOMO traders fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
+      return null;
+    }
+    const data = await resp.json();
+    if (data.code !== 0 || !data.data?.trades) return null;
+
+    // Count unique wallets with trade >= $1000
+    const buyers = new Set();
+    for (const group of data.data.trades) {
+      for (const trade of (group.trades || [])) {
+        if (trade.buy_count > 0 && trade.buy_usd_amount && trade.buy_usd_amount >= FOMO_TRADE_MIN_USD) {
+          buyers.add(trade.wallet_address);
+        }
+      }
+    }
+    return { count: buyers.size };
+  } catch (err) {
+    console.warn(formatGmgnError(err, address));
+    return null;
+  }
+}
 
 async function fetchCalloutList(address, platforms, useProxy) {
   const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=${platforms}&limit=100&holding_usd_min=1000`;
@@ -48,102 +80,55 @@ async function fetchCalloutList(address, platforms, useProxy) {
   return data.data.list;
 }
 
-async function fetchTweetList(address, useProxy) {
-  const url = `https://gmgn.ai/vas/api/v1/twitter/token/search?keyword=${address}&limit=100`;
-  const resp = await gmgnGet(url, { useProxy });
-  if (resp.status !== 200) {
-    console.warn(`[telegram-client] GMGN twitter search fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
-    return null;
-  }
-  const data = await resp.json();
-  if (data.code !== 0 || !Array.isArray(data.data)) return null;
-  return data.data;
-}
-
 /**
- * Fetch tracker callouts from three sources combined:
- *  - GMGN "fomo" callouts: callers need >= 5000 followers
- *  - GMGN "pump" callouts: callers need >= 9000 followers
- *  - Twitter/X tweets mentioning the token CA: users need >= 20000 followers
- *    (counts the `user` of each tweet, including retweets; the twitter source
- *     contributes AT MOST 1 to the total count, no matter how many users)
- * Returns { count, maxPumpFollowers } or null if all requests fail.
- * count = distinct GMGN users (+1 max from twitter, deduped by handle so a
- *         user already counted via GMGN callouts is not added twice)
- * maxPumpFollowers = highest follower count among PUMP callout authors
+ * Fetch tracker callouts from GMGN (FOMO + PUMP):
+ *  - "fomo": distinct callout authors with >= 10000 followers
+ *  - "pump": highest follower count among callout authors
+ * Returns { fomoCallouts, maxPumpFollowers } or null if both requests fail.
+ * The main alert needs fomoCallouts >= 1 AND maxPumpFollowers >= 30000;
+ * the special alert needs maxPumpFollowers >= 60000.
  */
 export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
   try {
-    const [fomoList, pumpList, tweets] = await Promise.all([
+    const [fomoList, pumpList] = await Promise.all([
       fetchCalloutList(address, CALLOUT_SOURCES[0].platforms, useProxy),
       fetchCalloutList(address, CALLOUT_SOURCES[1].platforms, useProxy),
-      fetchTweetList(address, useProxy),
     ]);
 
-    // GMGN callout authors (fomo >= 5k followers, pump >= 9k followers).
-    const uniqueAuthors = new Map(); // authorKey -> followers
     let anyOk = false;
-    const addAuthor = (map, key, followers) => {
-      if (!key || !Number.isFinite(followers)) return;
-      const prev = map.get(key);
-      if (prev === undefined || followers > prev) map.set(key, followers);
-    };
-    const gmgnSources = [
-      { list: fomoList, minFollowers: CALLOUT_SOURCES[0].minFollowers },
-      { list: pumpList, minFollowers: CALLOUT_SOURCES[1].minFollowers },
-    ];
-    for (const src of gmgnSources) {
-      if (!src.list) continue;
+
+    // Distinct FOMO callout authors with >= 10k followers.
+    let fomoCallouts = 0;
+    const seen = new Set();
+    if (fomoList) {
       anyOk = true;
-      for (const c of src.list) {
+      for (const c of fomoList) {
         const author = c.author || {};
-        const handle = (author.handle || '').toLowerCase();
-        const key = handle ? `x:${handle}` : `gmgn:${author.id || author.name || ''}`;
-        const followers = author.followers || 0;
-        if (followers < src.minFollowers) continue;
-        addAuthor(uniqueAuthors, key, followers);
+        if ((author.followers || 0) < CALLOUT_SOURCES[0].minFollowers) continue;
+        const key = (author.handle || '').toLowerCase() || author.id || author.name || null;
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        fomoCallouts += 1;
       }
     }
 
-    // Highest follower count among PUMP callout authors (used by the
-    // special "PUMP callout 60k+" alert).
+    // Highest follower count among PUMP callout authors (30k for the main
+    // alert, 60k for the special alert).
     let maxPumpFollowers = 0;
     if (pumpList) {
+      anyOk = true;
       for (const c of pumpList) {
         const f = (c.author || {}).followers || 0;
         if (f > maxPumpFollowers) maxPumpFollowers = f;
       }
     }
 
-    // Twitter/X mentions of the token CA (>= 20k followers). The tweet's
-    // `user` counts — in a retweet that is the retweeter, not the author.
-    // Kept separate: the twitter source adds AT MOST 1 to the total count.
-    const twitterAuthors = new Map(); // authorKey -> followers
-    if (tweets) {
-      anyOk = true;
-      for (const item of tweets) {
-        const u = item.user || {};
-        const handle = (u.screen_name || '').toLowerCase();
-        const key = handle ? `x:${handle}` : `tw:${u.twitter_user_id || ''}`;
-        const followers = u.followers || 0;
-        if (followers < TWITTER_MIN_FOLLOWERS) continue;
-        addAuthor(twitterAuthors, key, followers);
-      }
-    }
-
     if (!anyOk) return null;
-
-    // Total: GMGN authors + at most 1 from twitter (only if that user is not
-    // already counted via a GMGN callout).
-    let count = uniqueAuthors.size;
-    for (const key of twitterAuthors.keys()) {
-      if (!uniqueAuthors.has(key)) {
-        count += 1;
-        break;
-      }
-    }
-
-    return { count, maxPumpFollowers };
+    return {
+      fomoCallouts,
+      maxPumpFollowers,
+      hasPump30k: maxPumpFollowers >= CALLOUT_SOURCES[1].minFollowers,
+    };
   } catch (err) {
     console.warn(formatGmgnError(err, address));
     return null;
