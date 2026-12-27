@@ -148,7 +148,9 @@ export async function fetchPhotonGraduated() {
   return {
     ok: true,
     items: items.map((a) => ({
-      address: a.address,
+      // Photon trae DOS direcciones: `address` es la pool/curva (GMGN no la
+      // conoce) y `tokenAddress` es el mint real del token. Siempre la real.
+      address: a.tokenAddress || a.address,
       symbol: a.symbol || null,
       name: a.name || null,
       marketCapUsd: a.fdv != null ? Number(a.fdv) : null,
