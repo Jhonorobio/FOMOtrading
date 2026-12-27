@@ -31,9 +31,11 @@ import { getActiveProxyUrl } from '../http-client.js';
 // Minimum USD for a FOMO trade to count (unique wallets).
 const FOMO_TRADE_MIN_USD = 1000;
 // GMGN callout sources for the tracker alert and their minimum followers.
+// holdingUsdMin = posición mínima en USD que el autor debe tener para que su
+// callout cuente (los callouts PUMP bajan a $500; los FOMO siguen en $1,000).
 const CALLOUT_SOURCES = [
-  { platforms: 'fomo', minFollowers: 10000 },
-  { platforms: 'pump', minFollowers: 30000 },
+  { platforms: 'fomo', minFollowers: 10000, holdingUsdMin: 1000 },
+  { platforms: 'pump', minFollowers: 30000, holdingUsdMin: 500 },
 ];
 
 /**
@@ -68,8 +70,8 @@ export async function fetchFomoTraders(address, { useProxy = false } = {}) {
   }
 }
 
-async function fetchCalloutList(address, platforms, useProxy) {
-  const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=${platforms}&limit=100&holding_usd_min=1000`;
+async function fetchCalloutList(address, platforms, useProxy, holdingUsdMin = 1000) {
+  const url = `https://gmgn.ai/vas/api/v1/callout/token?chain=sol&token=${address}&platforms=${platforms}&limit=100&holding_usd_min=${holdingUsdMin}`;
   const resp = await gmgnGet(url, { useProxy });
   if (resp.status !== 200) {
     console.warn(`[telegram-client] GMGN callouts (${platforms}) fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
@@ -92,8 +94,8 @@ async function fetchCalloutList(address, platforms, useProxy) {
 export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
   try {
     const [fomoList, pumpList] = await Promise.all([
-      fetchCalloutList(address, CALLOUT_SOURCES[0].platforms, useProxy),
-      fetchCalloutList(address, CALLOUT_SOURCES[1].platforms, useProxy),
+      fetchCalloutList(address, CALLOUT_SOURCES[0].platforms, useProxy, CALLOUT_SOURCES[0].holdingUsdMin),
+      fetchCalloutList(address, CALLOUT_SOURCES[1].platforms, useProxy, CALLOUT_SOURCES[1].holdingUsdMin),
     ]);
 
     let anyOk = false;
