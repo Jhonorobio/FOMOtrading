@@ -83,10 +83,8 @@ async function fetchCalloutList(address, platforms, useProxy) {
 /**
  * Fetch tracker callouts from GMGN (FOMO + PUMP):
  *  - "fomo": distinct callout authors with >= 10000 followers
- *  - "pump": highest follower count among callout authors
- * Returns { fomoCallouts, maxPumpFollowers } or null if both requests fail.
- * The main alert needs fomoCallouts >= 1 AND maxPumpFollowers >= 30000;
- * the special alert needs maxPumpFollowers >= 60000.
+ *  - "pump": any callout author with >= 30000 followers
+ * Returns { fomoCallouts, hasPump30k } or null if both requests fail.
  */
 export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
   try {
@@ -112,8 +110,7 @@ export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
       }
     }
 
-    // Highest follower count among PUMP callout authors (30k for the main
-    // alert, 60k for the special alert).
+    // Highest follower count among PUMP callout authors (30k threshold).
     let maxPumpFollowers = 0;
     if (pumpList) {
       anyOk = true;
@@ -126,7 +123,6 @@ export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
     if (!anyOk) return null;
     return {
       fomoCallouts,
-      maxPumpFollowers,
       hasPump30k: maxPumpFollowers >= CALLOUT_SOURCES[1].minFollowers,
     };
   } catch (err) {

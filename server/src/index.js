@@ -57,14 +57,10 @@ const trackerConfigStore = new JsonStore('tracker_config');
 // 2) >= 1 FOMO callout from a user with >= 10000 followers
 // 3) >= 1 PUMP callout from a user with >= 30000 followers
 // (exact thresholds live in telegram-client.js: FOMO_TRADE_MIN_USD, CALLOUT_SOURCES)
-// Special alert: at least one PUMP callout from a user with >= 60000 followers.
-const PUMP_CALLOUT_60K_MIN = 60000;
 // Minimum market cap for callout-based tracker alerts (30K USD).
 const MARKET_CAP_MIN = 30000;
-// Dedup for the main tracker alert (triple condition).
+// Dedup for the ONLY tracker alert (triple condition).
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
-// Dedup for the SPECIAL "PUMP callout 60k+" alert (independent of the above).
-const trackerPump60kStore = new JsonStore('tracker_pump60k_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
   calloutAxiomMin: 2,
@@ -658,15 +654,12 @@ async function main() {
         let ft = t.fomoTraders || 0;              // FOMO trades >= $1k (unique wallets)
         let fc = t.fomoCallouts || 0;             // FOMO callout authors >= 10k followers
         let p30k = (t.pumpCallout30k || 0) > 0;   // PUMP callout >= 30k followers
-        let maxPumpFollowers = 0;
         const doubleDone = !!trackerDoubleConfirmStore.get(t.address);
-        const pump60kDone = !!trackerPump60kStore.get(t.address);
 
-        // Fetch while anything is pending: the triple condition or the
-        // special 60k alert (which needs a fresh PUMP follower max).
+        // Fetch only while the triple condition is still pending.
         const mainStoredOk = ft >= 1 && fc >= 1 && p30k;
         const needTraders = !doubleDone && ft < 1;
-        const needCallouts = (!doubleDone && !mainStoredOk) || !pump60kDone;
+        const needCallouts = !doubleDone && !mainStoredOk;
         if (needTraders || needCallouts) {
           try {
             const [trRes, coRes] = await Promise.all([
@@ -679,7 +672,6 @@ async function main() {
             }
             if (coRes) {
               fc = coRes.fomoCallouts || 0;
-              maxPumpFollowers = coRes.maxPumpFollowers || 0;
               p30k = !!coRes.hasPump30k;
               updateDetectedTokenFomoCallouts(t.address, fc, p30k);
             }
@@ -688,23 +680,7 @@ async function main() {
           }
         }
 
-        // ── Alerta especial: callout PUMP con 60k+ seguidores (independiente) ──
-        if (!pump60kDone && maxPumpFollowers >= PUMP_CALLOUT_60K_MIN) {
-          const msg = `🐋 <b>TRACKER · PUMP CALLOUT · callout PUMP con ${maxPumpFollowers} seguidores</b>\n` +
-            `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
-            (t.name ? `Name: ${t.name}\n` : '') +
-            `Address: <code>${t.address}</code>\n` +
-            `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
-            trackerChannelsLine(t.address) +
-            `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
-            `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-          console.log(`[tracker-bg] pump-60k alert: ${t.symbol || t.address.slice(0, 8)} (${maxPumpFollowers} followers)`);
-          sendTelegramMessage(msg).then((ok) => {
-            if (ok) trackerPump60kStore.set(t.address, { at: Date.now(), followers: maxPumpFollowers });
-          }).catch(() => {});
-        }
-
-        // ── Alerta principal: las TRES condiciones a la vez ──
+        // ── ÚNICA alerta del tracker: las TRES condiciones a la vez ──
         const tradersOk = ft >= 1;
         const fomoCalloutsOk = fc >= 1;
         const pumpCalloutOk = p30k;
