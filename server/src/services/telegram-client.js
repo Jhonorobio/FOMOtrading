@@ -30,6 +30,14 @@ import { getActiveProxyUrl } from '../http-client.js';
 
 // Minimum USD for a FOMO trade to count (unique wallets).
 const FOMO_TRADE_MIN_USD = 1000;
+// "FOMO multi" alert: unique wallets with a fomo trade >= $200 in 30s.
+const FOMO_MULTI_MIN_USD = 200;
+// La petición a GMGN pide el umbral más bajo ($200): la respuesta trae TODOS
+// los trades >= $200, así que de una sola llamada salen los dos conteos (>= $1k
+// para la ⚡ triple y >= $200 para la 🔥 multi) sin duplicar requests.
+const FOMO_QUERY_MIN_USD = Math.min(FOMO_TRADE_MIN_USD, FOMO_MULTI_MIN_USD);
+// Umbral de la alerta 🔥 FOMO MULTI: cuántos trades de >= $200 en 30s.
+export const FOMO_MULTI_MIN_TRADES = 5;
 // GMGN callout sources for the tracker alert and their minimum followers.
 // holdingUsdMin = posición mínima en USD que el autor debe tener para que su
 // callout cuente (los callouts PUMP bajan a $500; los FOMO siguen en $1,000).
@@ -39,13 +47,15 @@ const CALLOUT_SOURCES = [
 ];
 
 /**
- * Fetch FOMO traders count from GMGN API (trades >= $1000 in last 30s).
- * Returns { count } where count = unique wallets with buy_usd_amount >= 1000,
+ * Fetch FOMO traders from GMGN API (trades in last 30s, query >= $200).
+ * Returns:
+ *   count   = unique wallets with buy_usd_amount >= $1000 (⚡ triple condition)
+ *   count200 = unique wallets with buy_usd_amount >= $200  (🔥 FOMO MULTI alert)
  * or null on failure.
  */
 export async function fetchFomoTraders(address, { useProxy = false } = {}) {
   try {
-    const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_fomo&min_amount_usd=${FOMO_TRADE_MIN_USD}&limit=100`;
+    const url = `https://gmgn.ai/vas/api/v1/agged_token_trades/sol/${address}?period=30s&tag=event_fomo&min_amount_usd=${FOMO_QUERY_MIN_USD}&limit=100`;
     const resp = await gmgnGet(url, { useProxy });
     if (resp.status !== 200) {
       console.warn(`[telegram-client] GMGN FOMO traders fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
@@ -54,16 +64,17 @@ export async function fetchFomoTraders(address, { useProxy = false } = {}) {
     const data = await resp.json();
     if (data.code !== 0 || !data.data?.trades) return null;
 
-    // Count unique wallets with trade >= $1000
-    const buyers = new Set();
+    // Unique wallets per threshold (both from the same response)
+    const buyers = new Set();    // >= $1000
+    const buyersLow = new Set(); // >= $200
     for (const group of data.data.trades) {
       for (const trade of (group.trades || [])) {
-        if (trade.buy_count > 0 && trade.buy_usd_amount && trade.buy_usd_amount >= FOMO_TRADE_MIN_USD) {
-          buyers.add(trade.wallet_address);
-        }
+        if (!trade.buy_count || !trade.buy_usd_amount) continue;
+        if (trade.buy_usd_amount >= FOMO_MULTI_MIN_USD) buyersLow.add(trade.wallet_address);
+        if (trade.buy_usd_amount >= FOMO_TRADE_MIN_USD) buyers.add(trade.wallet_address);
       }
     }
-    return { count: buyers.size };
+    return { count: buyers.size, count200: buyersLow.size };
   } catch (err) {
     console.warn(formatGmgnError(err, address));
     return null;

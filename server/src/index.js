@@ -18,7 +18,7 @@ import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, inva
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
-import { startTelegramClient, fetchFomoTraders, fetchTrackerCallouts } from './services/telegram-client.js';
+import { startTelegramClient, fetchFomoTraders, fetchTrackerCallouts, FOMO_MULTI_MIN_TRADES } from './services/telegram-client.js';
 import { fetchPhotonGraduated, renewPhotonTa, photonTaSource } from './photon-source.js';
 import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
@@ -60,8 +60,11 @@ const trackerConfigStore = new JsonStore('tracker_config');
 // (exact thresholds live in telegram-client.js: FOMO_TRADE_MIN_USD, CALLOUT_SOURCES)
 // Minimum market cap for callout-based tracker alerts (30K USD).
 const MARKET_CAP_MIN = 30000;
-// Dedup for the ONLY tracker alert (triple condition).
+// Dedup for the ⚡ triple-condition tracker alert.
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
+// 🔥 FOMO MULTI: token with >= 5 fomo trades of >= $200 in the last 30s.
+// Independent alert (does NOT touch the ⚡ triple), notifies ONCE per token.
+const trackerFomoMultiStore = new JsonStore('tracker_fomo_multi_notified');
 // "PUMP repetido" alert: the SAME user (>= 10000 followers) with >= 6 PUMP
 // callouts on the token. Notifies ONCE per token+author; a new callout from
 // that same author does NOT notify again.
@@ -668,13 +671,16 @@ async function main() {
         let ft = t.fomoTraders || 0;              // FOMO trades >= $1k (unique wallets)
         let fc = t.fomoCallouts || 0;             // FOMO callout authors >= 10k followers
         let p30k = (t.pumpCallout30k || 0) > 0;   // PUMP callout >= 30k followers
+        let ft200 = 0;                            // FOMO trades >= $200 (unique wallets)
         const doubleDone = !!trackerDoubleConfirmStore.get(t.address);
+        const multiDone = !!trackerFomoMultiStore.get(t.address);
 
         // Los callouts se consultan SIEMPRE: la alerta de PUMP repetido debe
         // detectar callouts nuevos de un usuario aunque la triple ya se haya
-        // disparado (el token se borra a los 180min). Los trades solo se
-        // consultan mientras la triple siga pendiente.
-        const needTraders = !doubleDone && ft < 1;
+        // disparado (el token se borra a los 180min). Los trades se consultan
+        // mientras falte alguna de las dos alertas que dependen de ellos
+        // (⚡ triple y 🔥 FOMO MULTI); una sola llamada trae ambos conteos.
+        const needTraders = (!doubleDone && ft < 1) || !multiDone;
         try {
           const [trRes, coRes] = await Promise.all([
             needTraders ? fetchFomoTraders(t.address) : null,
@@ -682,6 +688,7 @@ async function main() {
           ]);
           if (trRes) {
             ft = trRes.count || 0;
+            ft200 = trRes.count200 || 0;
             updateDetectedTokenFomoTraders(t.address, ft);
           }
           if (coRes) {
@@ -740,6 +747,25 @@ async function main() {
           console.log(`[tracker-bg] triple-confirm alert: ${t.symbol || t.address.slice(0, 8)} (T:${ft} F:${fc} P:${p30k ? 1 : 0})`);
           sendTelegramMessage(msg).then((ok) => {
             if (ok) trackerDoubleConfirmStore.set(t.address, { at: Date.now(), traders: ft, callouts: fc, pump30k: p30k ? 1 : 0 });
+          }).catch(() => {});
+        }
+
+        // ── 🔥 FOMO MULTI: 5+ fomo trades de ≥ $200 en 30s ──
+        // Alerta INDEPENDIENTE (no toca la ⚡ triple) y UNA sola vez por token.
+        if (!multiDone && ft200 >= FOMO_MULTI_MIN_TRADES) {
+          const msg = `🔥 <b>TRACKER · FOMO MULTI · ${ft200} fomo trades (≥ $200) en 30s</b>\n` +
+            `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+            (t.name ? `Name: ${t.name}\n` : '') +
+            `Address: <code>${t.address}</code>\n` +
+            `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
+            trackerChannelsLine(t.address) +
+            `FOMO trades (≥ $200): ${ft200} | FOMO trades (≥ $1k): ${ft}\n` +
+            `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+            `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
+          console.log(`[tracker-bg] fomo-multi alert: ${t.symbol || t.address.slice(0, 8)} (${ft200} trades ≥ $200)`);
+          sendTelegramMessage(msg).then((ok) => {
+            // Sin envío no hay dedupe: se reintenta en el próximo ciclo.
+            if (ok) trackerFomoMultiStore.set(t.address, { at: Date.now(), trades: ft200 });
           }).catch(() => {});
         }
       }
