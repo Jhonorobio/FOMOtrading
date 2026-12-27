@@ -20,7 +20,7 @@ import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
 import { startTelegramClient, fetchFomoTraders, fetchTrackerCallouts } from './services/telegram-client.js';
 import { fetchPhotonGraduated, renewPhotonTa, photonTaSource } from './photon-source.js';
-import { sendTelegramMessage, formatMarketCap, escapeHtml, startTelegramBotCommands, isPhotonNotifyEnabled } from './telegram.js';
+import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
   getPulseMigratedConfig, setPulseMigratedConfig, getPulseMigratedStatus, getPulseMigratedStates,
@@ -71,27 +71,6 @@ const trackerPumpRepeatStore = new JsonStore('tracker_pump_repeat_notified');
 // Aviso único de "_photon_ta vencida" (fuente Photon): se limpia sola cuando
 // vuelve a funcionar, para volver a avisar si la cookie vence otra vez.
 const photonTaNotifiedStore = new JsonStore('photon_ta_notified');
-// Notificación de tokens NUEVOS en Photon: una dirección se avisa una vez y no
-// vuelve a avisar salvo que pasen 7 días (si el token sale de la columna y
-// reaparece dentro de esa ventana, no spamea).
-const photonNewNotifiedStore = new JsonStore('photon_new_notified');
-const PHOTON_NEW_TTL_MS = 7 * 24 * 3600 * 1000;
-
-/** true si la dirección ya fue avisada dentro del TTL. */
-function photonNewAlreadyNotified(address) {
-  const last = photonNewNotifiedStore.get(address);
-  return Number.isFinite(last) && Date.now() - last < PHOTON_NEW_TTL_MS;
-}
-
-/** Limpia avisos vencidos para que el store no crezca sin límite. */
-function prunePhotonNewNotified() {
-  const all = photonNewNotifiedStore.getAll();
-  for (const [addr, ts] of Object.entries(all)) {
-    if (!Number.isFinite(ts) || Date.now() - ts >= PHOTON_NEW_TTL_MS) {
-      photonNewNotifiedStore.delete(addr);
-    }
-  }
-}
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
   calloutAxiomMin: 2,
@@ -812,34 +791,7 @@ async function main() {
       if (photonTaNotifiedStore.get('expired')) photonTaNotifiedStore.delete('expired');
 
       clearDetectedTokenPhotonFlags();
-      const fresh = [];
-      for (const item of res.items) {
-        if (upsertPhotonToken(item)) fresh.push(item);
-      }
-      // Aviso de tokens NUEVOS en Photon (comando /photon on|off).
-      if (fresh.length > 0) {
-        if (!isPhotonNotifyEnabled()) {
-          console.log(`[photon] ${fresh.length} token(es) nuevo(s) — notificaciones OFF, no se avisa`);
-        } else {
-          prunePhotonNewNotified();
-          for (const item of fresh) {
-            if (photonNewAlreadyNotified(item.address)) continue;
-            const label = item.symbol || item.address.slice(0, 8);
-            const msg = `🚀 <b>PHOTON · NUEVO GRADUADO</b>\n` +
-              `Symbol: ${escapeHtml(label)}\n` +
-              (item.name ? `Name: ${escapeHtml(item.name)}\n` : '') +
-              `Address: <code>${item.address}</code>\n` +
-              `MK: ${formatMarketCap(item.marketCapUsd)} | Holders: ${item.holders ?? '—'} | Age: ${item.ageMinutes != null ? item.ageMinutes + 'm' : '—'}\n` +
-              `<a href="https://fomo.family/tokens/solana/${item.address}">FOMO</a> | ` +
-              `<a href="https://gmgn.ai/sol/token/${item.address}">GMGN</a>`;
-            console.log(`[photon] nuevo graduado: ${label}`);
-            sendTelegramMessage(msg).then((ok) => {
-              // Solo se marca como avisado si el envío llegó.
-              if (ok) photonNewNotifiedStore.set(item.address, Date.now());
-            }).catch(() => {});
-          }
-        }
-      }
+      for (const item of res.items) upsertPhotonToken(item);
       // Solo se borran los que salieron de la columna si el pull trajo datos:
       // una columna vacía por un glitch no debería borrar todo.
       if (res.items.length > 0) {
@@ -869,11 +821,6 @@ async function main() {
     photonPollJob();
     setInterval(photonPollJob, PHOTON_POLL_MS);
   }, 7000);
-
-  // Comandos del bot (/photon on|off): escucha por getUpdates. Solo responde
-  // al chat configurado en TELEGRAM_CHAT_ID.
-  console.log(`[photon] notificación de tokens nuevos: ${isPhotonNotifyEnabled() ? 'ACTIVADA' : 'DESACTIVADA'} (comando /photon)`);
-  startTelegramBotCommands();
 
   // Telegram client: capture messages from subscribed channels (if configured)
   if (process.env.TELEGRAM_API_ID && process.env.TELEGRAM_API_HASH) {

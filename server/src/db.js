@@ -590,8 +590,7 @@ export function clearDetectedTokenPhotonFlags() {
 /** Inserta/actualiza un token traído por Photon y lo marca como activo en col3.
  *  Si la dirección ya existía (detectada por Telegram) se conserva su fila:
  *  solo se refrescan datos y se enciende photon_active (el dedupe por
- *  dirección evita dobles alertas).
- *  @returns {boolean} true si era una fila NUEVA (el token no estaba trackeado). */
+ *  dirección evita dobles alertas). */
 export function upsertPhotonToken(t) {
   const d = requireDb();
   dirty = true;
@@ -618,7 +617,7 @@ export function upsertPhotonToken(t) {
       existing.id,
     ]);
     stmt.free();
-    return false; // ya estaba trackeado (Telegram u otra entrada previa)
+    return; // ya estaba trackeado (Telegram u otra entrada previa)
   }
 
   const stmt = d.prepare(
@@ -646,7 +645,6 @@ export function upsertPhotonToken(t) {
     t.detectedAt || Date.now(),
   ]);
   stmt.free();
-  return true; // fila nueva: el token no estaba en la DB
 }
 
 /** Tokens que entraron por Photon y ya no están en la columna: se borran. */
