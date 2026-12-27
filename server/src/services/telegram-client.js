@@ -724,3 +724,6 @@ export function getTelegramClientStatus() {
 }
 
 export { client as telegramClient };
+// Instancia CycleTLS compartida (Cloudflare): la reutiliza el poller de Photon
+// en vez de levantar un segundo proceso cycletls.
+export { getGmgnCycleTLS, resetGmgnCycleTLS };

@@ -162,6 +162,8 @@ const SCHEMA = `
     entry_market_cap_usd REAL,
     highest_market_cap_usd REAL,
     graduated_at INTEGER,
+    photon_active INTEGER DEFAULT 0,
+    source TEXT,
     detected_at INTEGER NOT NULL,
     UNIQUE(message_id, address)
   );
@@ -315,6 +317,14 @@ function migrate() {
     // Acumula los títulos de los canales que mencionaron cada dirección (JSON array).
     if (!colNames('telegram_detected_tokens').includes('chat_titles')) {
       exec('ALTER TABLE telegram_detected_tokens ADD COLUMN chat_titles TEXT');
+    }
+    // Fuente del token (NULL/telegram = detectado por canal, photon = columna col3
+    // de Photon) y si sigue apareciendo en la columna Graduated ahora mismo.
+    if (!colNames('telegram_detected_tokens').includes('photon_active')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN photon_active INTEGER DEFAULT 0');
+    }
+    if (!colNames('telegram_detected_tokens').includes('source')) {
+      exec('ALTER TABLE telegram_detected_tokens ADD COLUMN source TEXT');
     }
   }
 }
@@ -566,6 +576,84 @@ export function updateDetectedTokenFomoCallouts(address, fomoCount, pump30k) {
   stmt.free();
 }
 
+// ── Fuente Photon (memescope col3) ──
+// Marca todos los tokens como "fuera de la columna" antes de re-insertar los
+// que Photon devuelve en este pull. Solo toca las filas que estaban activas.
+export function clearDetectedTokenPhotonFlags() {
+  const d = requireDb();
+  dirty = true;
+  const stmt = d.prepare('UPDATE telegram_detected_tokens SET photon_active = 0 WHERE photon_active = 1');
+  stmt.run();
+  stmt.free();
+}
+
+/** Inserta/actualiza un token traído por Photon y lo marca como activo en col3.
+ *  Si la dirección ya existía (detectada por Telegram) se conserva su fila:
+ *  solo se refrescan datos y se enciende photon_active (el dedupe por
+ *  dirección evita dobles alertas). */
+export function upsertPhotonToken(t) {
+  const d = requireDb();
+  dirty = true;
+
+  const existing = get(
+    'SELECT id FROM telegram_detected_tokens WHERE address = ? ORDER BY detected_at ASC LIMIT 1',
+    [t.address]
+  );
+
+  if (existing) {
+    const stmt = d.prepare(
+      'UPDATE telegram_detected_tokens SET photon_active = 1, ' +
+      'symbol = COALESCE(?, symbol), name = COALESCE(?, name), ' +
+      'market_cap_usd = COALESCE(?, market_cap_usd), volume_24h_usd = COALESCE(?, volume_24h_usd), ' +
+      'logo = COALESCE(?, logo), age_minutes = COALESCE(?, age_minutes), created_at = COALESCE(?, created_at), ' +
+      'entry_market_cap_usd = COALESCE(entry_market_cap_usd, ?), ' +
+      'highest_market_cap_usd = CASE WHEN highest_market_cap_usd IS NULL OR ? > highest_market_cap_usd THEN ? ELSE highest_market_cap_usd END ' +
+      'WHERE id = ?'
+    );
+    stmt.run([
+      t.symbol || null, t.name || null, t.marketCapUsd ?? null, t.volume24hUsd ?? null,
+      t.logo || null, t.ageMinutes ?? null, t.createdAt || null,
+      t.marketCapUsd ?? null, t.marketCapUsd ?? null, t.marketCapUsd ?? null,
+      existing.id,
+    ]);
+    stmt.free();
+    return;
+  }
+
+  const stmt = d.prepare(
+    'INSERT INTO telegram_detected_tokens (id, message_id, chat_id, chat_title, chat_titles, address, symbol, name, ' +
+    'market_cap_usd, volume_24h_usd, logo, age_minutes, created_at, entry_market_cap_usd, highest_market_cap_usd, ' +
+    'tracked, photon_active, source, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)'
+  );
+  stmt.run([
+    `photon_${t.address}`,
+    'photon',
+    'photon',
+    'Photon',
+    JSON.stringify(['Photon']),
+    t.address,
+    t.symbol || null,
+    t.name || null,
+    t.marketCapUsd ?? null,
+    t.volume24hUsd ?? null,
+    t.logo || null,
+    t.ageMinutes ?? null,
+    t.createdAt || null,
+    t.marketCapUsd ?? null,
+    t.marketCapUsd ?? null,
+    'photon',
+    t.detectedAt || Date.now(),
+  ]);
+  stmt.free();
+}
+
+/** Tokens que entraron por Photon y ya no están en la columna: se borran. */
+export function deleteInactivePhotonTokens() {
+  const rows = all("SELECT address FROM telegram_detected_tokens WHERE source = 'photon' AND photon_active = 0");
+  for (const r of rows) deleteDetectedTokenByAddress(r.address);
+  return rows.length;
+}
+
 // Zero the stored callout/trader counters so the tracker refetches them
 // (used once when the thresholds change).
 export function resetDetectedTokenCalloutCounts() {
@@ -674,6 +762,8 @@ export function getTrackedTokens(filtered = null) {
     entryMarketCapUsd: r.entry_market_cap_usd,
     highestMarketCapUsd: r.highest_market_cap_usd,
     graduatedAt: r.graduated_at,
+    photonActive: !!r.photon_active,
+    source: r.source || null,
     detectedAt: r.detected_at,
   }));
 }

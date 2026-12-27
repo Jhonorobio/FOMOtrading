@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomoTraders, updateDetectedTokenFomoCallouts, resetDetectedTokenCalloutCounts, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc } from './db.js';
+import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomoTraders, updateDetectedTokenFomoCallouts, resetDetectedTokenCalloutCounts, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc, upsertPhotonToken, clearDetectedTokenPhotonFlags, deleteInactivePhotonTokens } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -19,6 +19,7 @@ import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
 import { startTelegramClient, fetchFomoTraders, fetchTrackerCallouts } from './services/telegram-client.js';
+import { fetchPhotonGraduated, renewPhotonTa, photonTaSource } from './photon-source.js';
 import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
@@ -67,6 +68,9 @@ const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified
 const PUMP_REPEAT_MIN_FOLLOWERS = 10000;
 const PUMP_REPEAT_MIN_CALLOUTS = 6;
 const trackerPumpRepeatStore = new JsonStore('tracker_pump_repeat_notified');
+// Aviso único de "_photon_ta vencida" (fuente Photon): se limpia sola cuando
+// vuelve a funcionar, para volver a avisar si la cookie vence otra vez.
+const photonTaNotifiedStore = new JsonStore('photon_ta_notified');
 const DEFAULT_TRACKER_CONFIG = {
   calloutFomoMin: 2,
   calloutAxiomMin: 2,
@@ -642,13 +646,17 @@ async function main() {
           }
         }
 
-        // Delete if MC < $5,000 or age > 180 min (3 hours)
+        // Delete if MC < $5,000 or age > 180 min (3 hours).
+        // Exención: los tokens que entran por Photon (col3 Graduated) tienen
+        // ventana propia — se evalúan mientras sigan en la columna y su edad
+        // real ya supera las 3 horas, así que el límite de edad no aplica.
+        const fromPhoton = t.photonActive || t.source === 'photon';
         if (liveMc != null && liveMc < 5000) {
           deleteDetectedTokenByAddress(t.address);
           console.log(`[tracker-bg] Deleted ${t.symbol || t.address.slice(0, 8)}: MC $${liveMc} < $5,000`);
           continue;
         }
-        if (ageMinutes != null && ageMinutes > 180) {
+        if (!fromPhoton && ageMinutes != null && ageMinutes > 180) {
           deleteDetectedTokenByAddress(t.address);
           console.log(`[tracker-bg] Deleted ${t.symbol || t.address.slice(0, 8)}: age ${ageMinutes}min > 180min`);
           continue;
@@ -736,11 +744,79 @@ async function main() {
     }
   }
 
+  // ── Fuente Photon: columna Graduated (col3) cada 5s ──
+  // Trae los tokens que Photon ya graduó y los mete en la misma DB que los de
+  // Telegram: el tracker de 10s les aplica las MISMAS condiciones (⚡ triple y
+  // 🔁 pump repetido). Su ventana es propia: se evalúan mientras sigan en la
+  // columna y se borran cuando Photon deja de mostrarlos.
+  const PHOTON_POLL_MS = 5000;
+  let photonBusy = false;   // un pull a la vez (evita encolar si Photon tarda)
+  let photonLastCount = -1;
+  async function photonPollJob() {
+    if (photonBusy) return;
+    photonBusy = true;
+    try {
+      const res = await fetchPhotonGraduated();
+
+      if (res.unauthorized) {
+        // 1) intento de renovación automática (por si Photon cambia el flujo)
+        const renewed = await renewPhotonTa().catch(() => false);
+        if (renewed) {
+          photonTaNotifiedStore.delete('expired');
+          console.log('[photon] _photon_ta renovada: el próximo pull vuelve a traer datos');
+        } else if (!photonTaNotifiedStore.get('expired')) {
+          console.warn('[photon] _photon_ta vencida: aviso enviado (una sola vez)');
+          sendTelegramMessage(
+            '⚠️ <b>PHOTON · cookie _photon_ta vencida</b>\n' +
+            'La columna Graduated de Photon dejó de consultarse; el resto del tracker sigue normal.\n' +
+            'Pega la nueva cookie: DevTools → Application → Cookies → photon-sol.tinyastro.io → _photon_ta ' +
+            '(guardada en data/photon_ta.json o en la variable PHOTON_TA) y reinicia el server.'
+          ).then((ok) => {
+            if (ok) photonTaNotifiedStore.set('expired', Date.now());
+          }).catch(() => {});
+        }
+        return;
+      }
+      if (!res.ok) {
+        if (!res.rateLimited) console.warn(`[photon] pull falló: ${res.error}`);
+        return;
+      }
+
+      // La cookie volvió a servir: se limpia el aviso para poder avisar otra
+      // vez si vence de nuevo en el futuro.
+      if (photonTaNotifiedStore.get('expired')) photonTaNotifiedStore.delete('expired');
+
+      clearDetectedTokenPhotonFlags();
+      for (const item of res.items) upsertPhotonToken(item);
+      // Solo se borran los que salieron de la columna si el pull trajo datos:
+      // una columna vacía por un glitch no debería borrar todo.
+      if (res.items.length > 0) {
+        const removed = deleteInactivePhotonTokens();
+        if (removed > 0) console.log(`[photon] ${removed} token(s) salieron de col3: borrados`);
+      }
+      if (res.items.length !== photonLastCount) {
+        photonLastCount = res.items.length;
+        console.log(`[photon] col3 Graduated: ${res.items.length} token(es) activos`);
+      }
+    } catch (err) {
+      console.error('[photon] poll error:', err.message);
+    } finally {
+      photonBusy = false;
+    }
+  }
+
   // Run immediately and then every 10 seconds
   setTimeout(() => {
     trackerBackgroundJob();
     setInterval(trackerBackgroundJob, 10000);
   }, 5000); // wait 5s for server to fully start
+
+  // Fuente Photon: pull de la columna Graduated cada 5s.
+  console.log(`[photon] fuente de cookie _photon_ta: ${photonTaSource()} (poll cada ${PHOTON_POLL_MS}ms, col3 Graduated)`);
+  setTimeout(() => {
+    photonPollJob();
+    setInterval(photonPollJob, PHOTON_POLL_MS);
+  }, 7000);
 
   // Telegram client: capture messages from subscribed channels (if configured)
   if (process.env.TELEGRAM_API_ID && process.env.TELEGRAM_API_HASH) {
