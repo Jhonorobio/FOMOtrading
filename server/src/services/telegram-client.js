@@ -11,13 +11,15 @@
  *   TELEGRAM_PHONE        - phone number with country code, e.g. +54911... (required for first auth)
  *   TELEGRAM_SESSION      - session string (after first auth, stored in data/telegram-session.txt)
  *   TELEGRAM_2FA_PASSWORD - 2FA password if account has it (optional)
- *   TELEGRAM_CHANNELS     - comma-separated channel usernames/IDs to monitor (optional, empty = all)
+ *   TELEGRAM_CHANNELS     - comma-separated channel usernames/IDs to monitor
+ *                           (optional; empty = ONLY the tracked channels that
+ *                           detect tokens — other channels are not listened to)
  */
 import { TelegramClient } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
 import { NewMessage } from 'teleproto/events';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { saveTelegramMessage, saveDetectedToken, addDetectedChannelMention, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
+import { saveDetectedToken, isTelegramTokenNotified, markTelegramTokenNotified } from '../db.js';
 import { fetchQuote } from '../market-data.js';
 import { sendTelegramMessage, formatMarketCap } from '../telegram.js';
 import { TELEGRAM_SESSION_PATH as SESSION_PATH } from '../data-dir.js';
@@ -340,7 +342,10 @@ function saveSession(sessionStr) {
 
 function parseChannels() {
   const raw = process.env.TELEGRAM_CHANNELS || '';
-  if (!raw.trim()) return [];
+  // Sin variable → SOLO los canales que detectan tokens (TRACKED_CHANNELS).
+  // Antes "vacío = todos los canales de la sesión"; ahora los demás canales
+  // ni se escuchan (no se guardan mensajes ni menciones de ellos).
+  if (!raw.trim()) return [...TRACKED_CHANNELS];
   return raw.split(',').map((s) => s.trim()).filter(Boolean);
 }
 
@@ -686,7 +691,8 @@ export async function startTelegramClient() {
           },
         };
 
-        saveTelegramMessage(record);
+        // No se persiste el mensaje en SQLite (la tabla telegram_messages no
+        // la leía nadie): solo queda el log.
         messageCount++;
         console.log(`[telegram-client] Message from "${chatTitle}" (${chatId})`);
 
@@ -696,16 +702,13 @@ export async function startTelegramClient() {
           console.log(`[telegram-client] Detected ${addresses.length} address(es) in message`);
           const fromTrackedChannel = TRACKED_CHANNELS.includes(String(chatId).replace(/^-100/, ''));
           for (const address of addresses) {
+            // Solo los canales que detectan tokens: los demás ni se escuchan
+            // (y si se agregan por TELEGRAM_CHANNELS, no se registra su mención).
             if (fromTrackedChannel) {
               // Fetch token info from telemetry (async, don't block)
               fetchTokenInfo(address, record).catch((err) => {
                 console.error('[telegram-client] Failed to fetch token info for', address, err.message);
               });
-            } else {
-              // Canal monitoreado pero no-tracked: solo registra que mencionó la
-              // dirección (alimenta la línea "Canales:" de las notificaciones de
-              // Tracker). Sin fetch, sin entrada nueva en el tracker.
-              addDetectedChannelMention(address, chatId, chatTitle);
             }
           }
         }

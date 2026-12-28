@@ -8,7 +8,7 @@ import cors from 'cors';
 
 import './env.js';
 import { signSession, getSessionUser, deleteSession, createSession, verifyAccessCode, ensurePersonalUser } from './auth.js';
-import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomoTraders, updateDetectedTokenFomoCallouts, resetDetectedTokenCalloutCounts, getTrackedTokens, getDetectedChannelsByAddress, deleteTrackedTokensBelowMc, upsertPhotonToken, clearDetectedTokenPhotonFlags, deleteInactivePhotonTokens } from './db.js';
+import { initDb, get, flushDb, deleteDetectedTokenByAddress, updateDetectedTokenHighestMc, updateDetectedTokenVolume, updateDetectedTokenFomoTraders, updateDetectedTokenFomoCallouts, resetDetectedTokenCalloutCounts, getTrackedTokens, deleteTrackedTokensBelowMc, upsertPhotonToken, clearDetectedTokenPhotonFlags, deleteInactivePhotonTokens } from './db.js';
 import {
   getOrCreateAccount, startAccount, resetAccount, placeTrade, closePosition,
   getPortfolio, getTrades, getClosedTrades, exportUserData, updateProfile,
@@ -20,7 +20,7 @@ import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
 import { startTelegramClient, fetchFomoTraders, fetchTrackerCallouts, fetchTokenHolderStat } from './services/telegram-client.js';
 import { fetchPhotonGraduated, renewPhotonTa, photonTaSource } from './photon-source.js';
-import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
+import { sendTelegramMessage, formatMarketCap } from './telegram.js';
 import {
   startPulseMigratedPoller, stopPulseMigratedPoller,
   getPulseMigratedConfig, setPulseMigratedConfig, getPulseMigratedStatus, getPulseMigratedStates,
@@ -91,13 +91,6 @@ function getTrackerConfig() {
     traderFomoMin: Number.isFinite(Number(stored.traderFomoMin)) ? Number(stored.traderFomoMin) : DEFAULT_TRACKER_CONFIG.traderFomoMin,
     traderAxiomMin: Number.isFinite(Number(stored.traderAxiomMin)) ? Number(stored.traderAxiomMin) : DEFAULT_TRACKER_CONFIG.traderAxiomMin,
   };
-}
-
-/** Line for tracker notifications: the channels that mentioned this token address. */
-function trackerChannelsLine(address) {
-  const channels = getDetectedChannelsByAddress(address);
-  if (!channels.length) return '';
-  return `Canales: ${channels.map(escapeHtml).join(', ')}\n`;
 }
 
 const app = express();
@@ -731,7 +724,6 @@ async function main() {
                 (t.name ? `Name: ${t.name}\n` : '') +
                 `Address: <code>${t.address}</code>\n` +
                 `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
-                trackerChannelsLine(t.address) +
                 `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
                 `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
               console.log(`[tracker-bg] pump-repeat alert: ${t.symbol || t.address.slice(0, 8)} (${who} x${a.count})`);
@@ -769,7 +761,6 @@ async function main() {
             (t.name ? `Name: ${t.name}\n` : '') +
             `Address: <code>${t.address}</code>\n` +
             `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
-            trackerChannelsLine(t.address) +
             `FOMO trades (≥ $1k): ${ft} | FOMO callouts (≥ 5k): ${fc} | PUMP callout 5k+: ${pumpOk ? 'yes' : 'no'}\n` +
             `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
             `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
@@ -792,7 +783,6 @@ async function main() {
             (t.name ? `Name: ${t.name}\n` : '') +
             `Address: <code>${t.address}</code>\n` +
             `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
-            trackerChannelsLine(t.address) +
             `FOMO holders: ${fomoHolders} | Callout FOMO (5k+): ${fc} | Callout PUMP (5k+): ${pumpOk ? 'yes' : 'no'}\n` +
             `Smart: ${s.smart_degen_count ?? 0} | Renowned: ${s.renowned_count ?? 0} | Fresh wallet: ${s.fresh_wallet_count ?? 0} | Following: ${s.following_count ?? 0}\n` +
             `Insider: ${s.insider_count ?? 0} | Dev: ${s.dev_count ?? 0} | Bundler: ${s.bundler_count ?? 0} | Sniper: ${s.sniper_count ?? 0} | Bluechip: ${s.bluechip_owner_count ?? 0}\n` +

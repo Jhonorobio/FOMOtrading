@@ -768,49 +768,6 @@ export function getTrackedTokens(filtered = null) {
   }));
 }
 
-// Channels that mentioned this address. The table keeps one row per message, so
-// the same address can arrive from several channels; returns their titles
-// (chat_id as fallback), most recent first, without duplicates.
-// Records that a monitored channel (tracked or not) mentioned this address, so the
-// tracker notifications can list every channel. Only touches addresses the tracker
-// already knows about: it never creates tracker entries and never spends API calls.
-export function addDetectedChannelMention(address, chatId, chatTitle) {
-  const label = String(chatTitle || chatId || '').trim();
-  if (!address || !label) return false;
-  const row = get(
-    'SELECT chat_title, chat_titles FROM telegram_detected_tokens WHERE address = ? ORDER BY detected_at ASC LIMIT 1',
-    [address]
-  );
-  if (!row) return false; // dirección desconocida para el tracker: no se crea nada
-  // Si la fila aún no tiene acumulado, se siembra con el canal que la detectó.
-  const base = parseChatTitles(row.chat_titles, row.chat_title);
-  const merged = mergeChatTitles(JSON.stringify(base), label);
-  if (merged === String(row.chat_titles || '')) return false; // el canal ya estaba: sin escritura
-  const d = requireDb();
-  dirty = true;
-  const stmt = d.prepare('UPDATE telegram_detected_tokens SET chat_titles = ? WHERE address = ?');
-  stmt.run([merged, address]);
-  stmt.free();
-  return true;
-}
-
-export function getDetectedChannelsByAddress(address) {
-  const rows = all(
-    'SELECT chat_id, chat_title, chat_titles, detected_at FROM telegram_detected_tokens WHERE address = ? ORDER BY detected_at DESC',
-    [address]
-  );
-  const seen = new Set();
-  const out = [];
-  for (const r of rows) {
-    for (const title of parseChatTitles(r.chat_titles, r.chat_title)) {
-      if (!title || seen.has(title)) continue;
-      seen.add(title);
-      out.push(title);
-    }
-  }
-  return out;
-}
-
 export function deleteTrackedTokensBelowMc(minMc) {
   const d = requireDb();
   dirty = true;
