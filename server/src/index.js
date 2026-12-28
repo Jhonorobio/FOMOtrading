@@ -632,7 +632,14 @@ async function main() {
   // Refreshes the GMGN trader counters of tracked tokens every 10s (gated by the cfg thresholds) and fires the 5-traders alert. The old "filtered" mode was removed.
   // mark it as filtered and send a Telegram notification.
   const TRACKED_CHANNELS = ['2270552242', '2589360530'];
+  // Un ciclo a la vez. El intervalo es de 10s pero un ciclo puede tardar más
+  // (una llamada por token a GMGN); sin este guard los ciclos se apilaban, se
+  // multiplicaban las requests y el server se saturaba (subida de CPU).
+  // Mismo patrón que photonBusy.
+  let trackerBusy = false;
   async function trackerBackgroundJob() {
+    if (trackerBusy) return;
+    trackerBusy = true;
     try {
       const tracked = getTrackedTokens(false); // non-filtered tracked tokens
       if (tracked.length === 0) return;
@@ -691,22 +698,17 @@ async function main() {
         // Los callouts se consultan SIEMPRE: la alerta de PUMP repetido debe
         // detectar callouts nuevos de un usuario aunque la triple ya se haya
         // disparado (el token se borra a los 180min). Los trades solo se
-        // consultan mientras la triple siga pendiente. Los holder stats solo
-        // mientras falte la 🎯 FOMO HOLDERS (así no se suma una llamada a GMGN
-        // por token una vez ya se avisó).
+        // consultan mientras la triple siga pendiente.
         const needTraders = !doubleDone && ft < 1;
-        const needHolders = !holdersDone;
         try {
-          const [trRes, coRes, hsRes] = await Promise.all([
+          const [trRes, coRes] = await Promise.all([
             needTraders ? fetchFomoTraders(t.address) : null,
             fetchTrackerCallouts(t.address),
-            needHolders ? fetchTokenHolderStat(t.address) : null,
           ]);
           if (trRes) {
             ft = trRes.count || 0;
             updateDetectedTokenFomoTraders(t.address, ft);
           }
-          if (hsRes) holderStats = hsRes;
           if (coRes) {
             fc = coRes.fomoCallouts || 0;
             pumpOk = !!coRes.hasPumpCallout;
@@ -740,6 +742,17 @@ async function main() {
                 authors[a.key] = a.count;
                 trackerPumpRepeatStore.set(t.address, { at: Date.now(), authors });
               }).catch(() => {});
+            }
+
+            // ── Fase 2: holder stats SOLO si ya hay algún callout ──
+            // La 🎯 FOMO HOLDERS exige callout (fomo O pump) además de los 50
+            // holders, así que sin callout esta llamada no podía disparar nada:
+            // se pide únicamente a los tokens que ya la pasan, y solo mientras
+            // no se haya avisado. Esto recorta casi todas las llamadas nuevas
+            // de token_holder_stat.
+            if (!holdersDone && (fc >= 1 || pumpOk)) {
+              const hsRes = await fetchTokenHolderStat(t.address);
+              if (hsRes) holderStats = hsRes;
             }
           }
         } catch (err) {
@@ -795,6 +808,8 @@ async function main() {
       }
     } catch (err) {
       console.error('[tracker-bg] error:', err.message);
+    } finally {
+      trackerBusy = false;
     }
   }
 
