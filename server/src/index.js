@@ -803,13 +803,13 @@ async function main() {
     }
   }
 
-  // ── Fuente Photon: columna Graduated (col3) cada 5s ──
+  // ── Fuente Photon: columna Graduated (col3) cada 10s ──
   // Trae los tokens que Photon ya graduó y los mete en la misma DB que los de
   // Telegram: el tracker de 10s les aplica las MISMAS condiciones (⚡ triple,
   // 🔁 pump repetido y 🎯 fomo holders). Su ventana es propia: se evalúan
   // mientras sigan en la
   // columna y se borran cuando Photon deja de mostrarlos.
-  const PHOTON_POLL_MS = 5000;
+  const PHOTON_POLL_MS = 10000;
   let photonBusy = false;   // un pull a la vez (evita encolar si Photon tarda)
   let photonLastCount = -1;
   async function photonPollJob() {
@@ -871,7 +871,7 @@ async function main() {
     setInterval(trackerBackgroundJob, 10000);
   }, 5000); // wait 5s for server to fully start
 
-  // Fuente Photon: pull de la columna Graduated cada 5s.
+  // Fuente Photon: pull de la columna Graduated cada 10s.
   console.log(`[photon] fuente de cookie _photon_ta: ${photonTaSource()} (poll cada ${PHOTON_POLL_MS}ms, col3 Graduated)`);
   setTimeout(() => {
     photonPollJob();
