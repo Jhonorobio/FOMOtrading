@@ -18,7 +18,7 @@ import { fetchQuote, fetchTokenLogo, fetchQuotesBatch, telemetryAuthStatus, inva
 import { setDirectAccessToken, hasCredentials } from './services/telemetry-auth.js';
 import { setProxyUrl, proxyStatus } from './http-client.js';
 import { JsonStore } from './json-store.js';
-import { startTelegramClient, fetchFomoTraders, fetchTrackerCallouts } from './services/telegram-client.js';
+import { startTelegramClient, fetchFomoTraders, fetchTrackerCallouts, fetchTokenHolderStat } from './services/telegram-client.js';
 import { fetchPhotonGraduated, renewPhotonTa, photonTaSource } from './photon-source.js';
 import { sendTelegramMessage, formatMarketCap, escapeHtml } from './telegram.js';
 import {
@@ -60,14 +60,20 @@ const trackerConfigStore = new JsonStore('tracker_config');
 // (exact thresholds live in telegram-client.js: FOMO_TRADE_MIN_USD, CALLOUT_SOURCES)
 // Minimum market cap for callout-based tracker alerts (30K USD).
 const MARKET_CAP_MIN = 30000;
-// Dedup for the ONLY tracker alert (triple condition).
+// Dedup for the ⚡ triple-condition tracker alert.
 const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified');
-// "PUMP repetido" alert: the SAME user (>= 10000 followers) with >= 6 PUMP
+// "PUMP repetido" alert: the SAME user (>= 5000 followers) with >= 6 PUMP
 // callouts on the token. Notifies ONCE per token+author; a new callout from
 // that same author does NOT notify again.
-const PUMP_REPEAT_MIN_FOLLOWERS = 10000;
+const PUMP_REPEAT_MIN_FOLLOWERS = 5000;
 const PUMP_REPEAT_MIN_CALLOUTS = 6;
 const trackerPumpRepeatStore = new JsonStore('tracker_pump_repeat_notified');
+// 🎯 FOMO HOLDERS alert: token with >= 50 "fomo" holders (GMGN
+// token_holder_stat.fomo_count) AND at least one FOMO or PUMP callout (los
+// mismos conteos de fetchTrackerCallouts → 0 llamadas extra de callouts).
+// Independiente de la ⚡ y la 🔁; NOTIFICA UNA sola vez por token.
+const FOMO_HOLDER_MIN_COUNT = 50;
+const trackerFomoHoldersStore = new JsonStore('tracker_fomo_holders_notified');
 // Aviso único de "_photon_ta vencida" (fuente Photon): se limpia sola cuando
 // vuelve a funcionar, para volver a avisar si la cookie vence otra vez.
 const photonTaNotifiedStore = new JsonStore('photon_ta_notified');
@@ -597,14 +603,24 @@ async function main() {
 
   flushDb();
 
-  // One-time: las condiciones cambiaron a la triple regla (fomo trade >= $1k,
-  // fomo callout >= 10k, pump callout >= 30k). Los conteos guardados con las
-  // reglas viejas se limpian una vez para que se refresquen.
+  // One-time (reglas viejas ya reemplazadas): las condiciones cambiaron a la
+  // triple regla (fomo trade >= $1k, fomo callout >= 10k, pump callout >= 30k).
+  // Los conteos guardados con las reglas previas se limpian una vez.
   const calloutsRulesStore = new JsonStore('tracker_callouts_rules');
   if (!calloutsRulesStore.get('triple_fomo_trade_1k')) {
     resetDetectedTokenCalloutCounts();
     calloutsRulesStore.set('triple_fomo_trade_1k', true);
     console.log('[main] callout/trader counts reset for the new triple conditions');
+  }
+
+  // One-time: los umbrales de callouts bajaron a 5k seguidores (antes fomo 10k
+  // / pump 30k) y la 🔁 pasa de 10k a 5k. Se limpian los conteos guardados
+  // para que el UI no muestre valores viejos.
+  const callouts5kStore = new JsonStore('tracker_callouts_rules_5k');
+  if (!callouts5kStore.get('min_followers_5k')) {
+    resetDetectedTokenCalloutCounts();
+    callouts5kStore.set('min_followers_5k', true);
+    console.log('[main] callout counts reset: min followers now 5k');
   }
 
 
@@ -665,31 +681,38 @@ async function main() {
         // Check if token passes filters (age <= 120min, triple condition)
         const cfg = getTrackerConfig();
         // Stored values of the three conditions.
-        let ft = t.fomoTraders || 0;              // FOMO trades >= $1k (unique wallets)
-        let fc = t.fomoCallouts || 0;             // FOMO callout authors >= 10k followers
-        let p30k = (t.pumpCallout30k || 0) > 0;   // PUMP callout >= 30k followers
+        let ft = t.fomoTraders || 0;               // FOMO trades >= $1k (unique wallets)
+        let fc = t.fomoCallouts || 0;              // FOMO callout authors >= 5k followers
+        let pumpOk = (t.pumpCallout30k || 0) > 0;  // PUMP callout >= 5k followers (col. heredada pump_callout_30k)
+        let holderStats = null;                    // data de token_holder_stat (snapshot de GMGN)
         const doubleDone = !!trackerDoubleConfirmStore.get(t.address);
+        const holdersDone = !!trackerFomoHoldersStore.get(t.address);
 
         // Los callouts se consultan SIEMPRE: la alerta de PUMP repetido debe
         // detectar callouts nuevos de un usuario aunque la triple ya se haya
         // disparado (el token se borra a los 180min). Los trades solo se
-        // consultan mientras la triple siga pendiente.
+        // consultan mientras la triple siga pendiente. Los holder stats solo
+        // mientras falte la 🎯 FOMO HOLDERS (así no se suma una llamada a GMGN
+        // por token una vez ya se avisó).
         const needTraders = !doubleDone && ft < 1;
+        const needHolders = !holdersDone;
         try {
-          const [trRes, coRes] = await Promise.all([
+          const [trRes, coRes, hsRes] = await Promise.all([
             needTraders ? fetchFomoTraders(t.address) : null,
             fetchTrackerCallouts(t.address),
+            needHolders ? fetchTokenHolderStat(t.address) : null,
           ]);
           if (trRes) {
             ft = trRes.count || 0;
             updateDetectedTokenFomoTraders(t.address, ft);
           }
+          if (hsRes) holderStats = hsRes;
           if (coRes) {
             fc = coRes.fomoCallouts || 0;
-            p30k = !!coRes.hasPump30k;
-            updateDetectedTokenFomoCallouts(t.address, fc, p30k);
+            pumpOk = !!coRes.hasPumpCallout;
+            updateDetectedTokenFomoCallouts(t.address, fc, pumpOk);
 
-            // ── Alerta PUMP REPETIDO: mismo usuario 10k+ con 6+ callouts ──
+            // ── Alerta PUMP REPETIDO: mismo usuario 5k+ con 6+ callouts ──
             // Se notifica UNA sola vez por token+autor: aunque siga sumando
             // callouts, no vuelve a avisar. Otro autor distinto que llegue a 6
             // sí genera su propia notificación.
@@ -701,7 +724,7 @@ async function main() {
               if (repeatAuthors[a.key]) continue; // ya se avisó para este token+autor
               repeatAuthors[a.key] = a.count;
               const who = a.handle ? `@${a.handle}` : a.key.slice(0, 12);
-              const msg = `🔁 <b>TRACKER · PUMP REPETIDO · ${who} tiene ${a.count} callouts PUMP sobre el token (10k+ seguidores)</b>\n` +
+              const msg = `🔁 <b>TRACKER · PUMP REPETIDO · ${who} tiene ${a.count} callouts PUMP sobre el token (5k+ seguidores)</b>\n` +
                 `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
                 (t.name ? `Name: ${t.name}\n` : '') +
                 `Address: <code>${t.address}</code>\n` +
@@ -723,23 +746,50 @@ async function main() {
           console.error('[tracker-bg] FOMO fetch failed:', err.message);
         }
 
-        // ── ÚNICA alerta del tracker: las TRES condiciones a la vez ──
+        // ── ⚡ ÚNICA alerta de la triple: las TRES condiciones a la vez ──
         const tradersOk = ft >= 1;
         const fomoCalloutsOk = fc >= 1;
-        const pumpCalloutOk = p30k;
+        const pumpCalloutOk = pumpOk;
         if (tradersOk && fomoCalloutsOk && pumpCalloutOk && !doubleDone) {
-          const msg = `⚡ <b>TRACKER · TRIPLE CONFIRMACIÓN · 1+ fomo trade (≥ $1k) + 1+ fomo callout (≥ 10k seguidores) + 1+ pump callout (≥ 30k seguidores)</b>\n` +
+          const msg = `⚡ <b>TRACKER · TRIPLE CONFIRMACIÓN · 1+ fomo trade (≥ $1k) + 1+ fomo callout (≥ 5k seguidores) + 1+ pump callout (≥ 5k seguidores)</b>\n` +
             `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
             (t.name ? `Name: ${t.name}\n` : '') +
             `Address: <code>${t.address}</code>\n` +
             `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
             trackerChannelsLine(t.address) +
-            `FOMO trades (≥ $1k): ${ft} | FOMO callouts (≥ 10k): ${fc} | PUMP callout 30k+: ${p30k ? 'yes' : 'no'}\n` +
+            `FOMO trades (≥ $1k): ${ft} | FOMO callouts (≥ 5k): ${fc} | PUMP callout 5k+: ${pumpOk ? 'yes' : 'no'}\n` +
             `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
             `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
-          console.log(`[tracker-bg] triple-confirm alert: ${t.symbol || t.address.slice(0, 8)} (T:${ft} F:${fc} P:${p30k ? 1 : 0})`);
+          console.log(`[tracker-bg] triple-confirm alert: ${t.symbol || t.address.slice(0, 8)} (T:${ft} F:${fc} P:${pumpOk ? 1 : 0})`);
           sendTelegramMessage(msg).then((ok) => {
-            if (ok) trackerDoubleConfirmStore.set(t.address, { at: Date.now(), traders: ft, callouts: fc, pump30k: p30k ? 1 : 0 });
+            if (ok) trackerDoubleConfirmStore.set(t.address, { at: Date.now(), traders: ft, callouts: fc, pump: pumpOk ? 1 : 0 });
+          }).catch(() => {});
+        }
+
+        // ── 🎯 FOMO HOLDERS: ≥ 50 holders fomo + algún callout (fomo o pump) ──
+        // INDEPENDIENTE de la ⚡ y la 🔁. Usa los mismos conteos de callouts que
+        // ya se calculan (0 llamadas extra) + 1 llamada a token_holder_stat
+        // mientras no se haya avisado. UNA sola vez por token.
+        const fomoHolders = holderStats?.fomo_count || 0;
+        const anyCallout = fc >= 1 || pumpOk;
+        if (!holdersDone && fomoHolders >= FOMO_HOLDER_MIN_COUNT && anyCallout) {
+          const s = holderStats || {};
+          const msg = `🎯 <b>TRACKER · FOMO HOLDERS · ${fomoHolders} holders fomo + callouts (5k+)</b>\n` +
+            `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
+            (t.name ? `Name: ${t.name}\n` : '') +
+            `Address: <code>${t.address}</code>\n` +
+            `MK: ${formatMarketCap(liveMc || t.marketCapUsd)} | Age: ${ageMinutes != null ? ageMinutes + 'm' : '—'}\n` +
+            trackerChannelsLine(t.address) +
+            `FOMO holders: ${fomoHolders} | Callout FOMO (5k+): ${fc} | Callout PUMP (5k+): ${pumpOk ? 'yes' : 'no'}\n` +
+            `Smart: ${s.smart_degen_count ?? 0} | Renowned: ${s.renowned_count ?? 0} | Fresh wallet: ${s.fresh_wallet_count ?? 0} | Following: ${s.following_count ?? 0}\n` +
+            `Insider: ${s.insider_count ?? 0} | Dev: ${s.dev_count ?? 0} | Bundler: ${s.bundler_count ?? 0} | Sniper: ${s.sniper_count ?? 0} | Bluechip: ${s.bluechip_owner_count ?? 0}\n` +
+            `Dex bot: ${s.dex_bot_count ?? 0} | GMGN: ${s.gmgn_count ?? 0} | Pumpfun: ${s.pumpfun_count ?? 0} | Axiom: ${s.axiom_count ?? 0}\n` +
+            `<a href="https://fomo.family/tokens/solana/${t.address}">FOMO</a> | ` +
+            `<a href="https://gmgn.ai/sol/token/${t.address}">GMGN</a>`;
+          console.log(`[tracker-bg] fomo-holders alert: ${t.symbol || t.address.slice(0, 8)} (${fomoHolders} holders fomo)`);
+          sendTelegramMessage(msg).then((ok) => {
+            // Sin envío no hay dedupe: se reintenta en el próximo ciclo.
+            if (ok) trackerFomoHoldersStore.set(t.address, { at: Date.now(), holders: fomoHolders });
           }).catch(() => {});
         }
       }
@@ -750,8 +800,9 @@ async function main() {
 
   // ── Fuente Photon: columna Graduated (col3) cada 5s ──
   // Trae los tokens que Photon ya graduó y los mete en la misma DB que los de
-  // Telegram: el tracker de 10s les aplica las MISMAS condiciones (⚡ triple y
-  // 🔁 pump repetido). Su ventana es propia: se evalúan mientras sigan en la
+  // Telegram: el tracker de 10s les aplica las MISMAS condiciones (⚡ triple,
+  // 🔁 pump repetido y 🎯 fomo holders). Su ventana es propia: se evalúan
+  // mientras sigan en la
   // columna y se borran cuando Photon deja de mostrarlos.
   const PHOTON_POLL_MS = 5000;
   let photonBusy = false;   // un pull a la vez (evita encolar si Photon tarda)

@@ -568,11 +568,11 @@ export function updateDetectedTokenFomoTraders(address, count) {
   stmt.free();
 }
 
-export function updateDetectedTokenFomoCallouts(address, fomoCount, pump30k) {
+export function updateDetectedTokenFomoCallouts(address, fomoCount, pumpOk) {
   const d = requireDb();
   dirty = true;
   const stmt = d.prepare('UPDATE telegram_detected_tokens SET callout_fomo = ?, pump_callout_30k = ? WHERE address = ?');
-  stmt.run([fomoCount, pump30k ? 1 : 0, address]);
+  stmt.run([fomoCount, pumpOk ? 1 : 0, address]);
   stmt.free();
 }
 

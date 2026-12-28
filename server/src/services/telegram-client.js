@@ -32,10 +32,14 @@ import { getActiveProxyUrl } from '../http-client.js';
 const FOMO_TRADE_MIN_USD = 1000;
 // GMGN callout sources for the tracker alert and their minimum followers.
 // holdingUsdMin = posición mínima en USD que el autor debe tener para que su
-// callout cuente (los callouts PUMP bajan a $500; los FOMO siguen en $1,000).
+// callout cuente (PUMP $500 / FOMO $1,000).
+// minFollowers = seguidores mínimos del autor: 5,000 para ambas fuentes
+// (antes 10k fomo / 30k pump) — lo usan la ⚡ triple, la 🔁 pump repetido no
+// (ella tiene su propio PUMP_REPEAT_MIN_FOLLOWERS en index.js) y la 🎯 FOMO
+// HOLDERS.
 const CALLOUT_SOURCES = [
-  { platforms: 'fomo', minFollowers: 10000, holdingUsdMin: 1000 },
-  { platforms: 'pump', minFollowers: 30000, holdingUsdMin: 500 },
+  { platforms: 'fomo', minFollowers: 5000, holdingUsdMin: 1000 },
+  { platforms: 'pump', minFollowers: 5000, holdingUsdMin: 500 },
 ];
 
 /**
@@ -84,9 +88,9 @@ async function fetchCalloutList(address, platforms, useProxy, holdingUsdMin = 10
 
 /**
  * Fetch tracker callouts from GMGN (FOMO + PUMP):
- *  - "fomo": distinct callout authors with >= 10000 followers
- *  - "pump": any callout author with >= 30000 followers
- * Returns { fomoCallouts, hasPump30k, pumpAuthors } or null if both fail.
+ *  - "fomo": distinct callout authors with >= 5000 followers
+ *  - "pump": any callout author with >= 5000 followers
+ * Returns { fomoCallouts, hasPumpCallout, pumpAuthors } or null if both fail.
  * pumpAuthors = distinct PUMP callout authors with their follower count and
  *               how many times they called out this token (for the
  *               "PUMP repetido" alert).
@@ -100,7 +104,7 @@ export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
 
     let anyOk = false;
 
-    // Distinct FOMO callout authors with >= 10k followers.
+    // Distinct FOMO callout authors with >= 5k followers.
     let fomoCallouts = 0;
     const seen = new Set();
     if (fomoList) {
@@ -116,7 +120,7 @@ export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
     }
 
     // PUMP callout authors with their callout count + highest follower
-    // count overall (30k threshold for the triple condition).
+    // count overall (5k threshold for the triple condition).
     let maxPumpFollowers = 0;
     const pumpAuthorMap = new Map(); // key -> { key, handle, followers, count }
     if (pumpList) {
@@ -141,9 +145,32 @@ export async function fetchTrackerCallouts(address, { useProxy = false } = {}) {
     if (!anyOk) return null;
     return {
       fomoCallouts,
-      hasPump30k: maxPumpFollowers >= CALLOUT_SOURCES[1].minFollowers,
+      hasPumpCallout: maxPumpFollowers >= CALLOUT_SOURCES[1].minFollowers,
       pumpAuthors: [...pumpAuthorMap.values()],
     };
+  } catch (err) {
+    console.warn(formatGmgnError(err, address));
+    return null;
+  }
+}
+
+/**
+ * Holder stats de GMGN (snapshot actual del token).
+ * Devuelve el objeto `data` con fomo_count, insider_count, bundler_count, etc.
+ * o null si falla. La caché de GMGN (10s) cubre el ciclo del tracker.
+ * No lleva params de sesión del navegador: solo la URL base.
+ */
+export async function fetchTokenHolderStat(address, { useProxy = false } = {}) {
+  try {
+    const url = `https://gmgn.ai/vas/api/v1/token_holder_stat/sol/${address}`;
+    const resp = await gmgnGet(url, { useProxy });
+    if (resp.status !== 200) {
+      console.warn(`[telegram-client] GMGN holder stat fetch failed for ${address.slice(0, 8)} [HTTP ${resp.status}]`);
+      return null;
+    }
+    const data = await resp.json();
+    if (data.code !== 0 || !data.data) return null;
+    return data.data;
   } catch (err) {
     console.warn(formatGmgnError(err, address));
     return null;
