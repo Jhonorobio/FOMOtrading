@@ -68,11 +68,11 @@ const trackerDoubleConfirmStore = new JsonStore('tracker_double_confirm_notified
 const PUMP_REPEAT_MIN_FOLLOWERS = 5000;
 const PUMP_REPEAT_MIN_CALLOUTS = 6;
 const trackerPumpRepeatStore = new JsonStore('tracker_pump_repeat_notified');
-// 🎯 FOMO HOLDERS alert: token with >= 50 "fomo" holders (GMGN
+// 🎯 FOMO HOLDERS alert: token with >= 100 "fomo" holders (GMGN
 // token_holder_stat.fomo_count) AND at least one FOMO or PUMP callout (los
 // mismos conteos de fetchTrackerCallouts → 0 llamadas extra de callouts).
 // Independiente de la ⚡ y la 🔁; NOTIFICA UNA sola vez por token.
-const FOMO_HOLDER_MIN_COUNT = 50;
+const FOMO_HOLDER_MIN_COUNT = 100;
 const trackerFomoHoldersStore = new JsonStore('tracker_fomo_holders_notified');
 // Aviso único de "_photon_ta vencida" (fuente Photon): se limpia sola cuando
 // vuelve a funcionar, para volver a avisar si la cookie vence otra vez.
@@ -770,7 +770,7 @@ async function main() {
           }).catch(() => {});
         }
 
-        // ── 🎯 FOMO HOLDERS: ≥ 50 holders fomo + algún callout (fomo o pump) ──
+        // ── 🎯 FOMO HOLDERS: ≥ 100 holders fomo + algún callout (fomo o pump) ──
         // INDEPENDIENTE de la ⚡ y la 🔁. Usa los mismos conteos de callouts que
         // ya se calculan (0 llamadas extra) + 1 llamada a token_holder_stat
         // mientras no se haya avisado. UNA sola vez por token.
