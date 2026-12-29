@@ -72,7 +72,11 @@ const trackerPumpRepeatStore = new JsonStore('tracker_pump_repeat_notified');
 // token_holder_stat.fomo_count) AND at least one FOMO or PUMP callout (los
 // mismos conteos de fetchTrackerCallouts → 0 llamadas extra de callouts).
 // Independiente de la ⚡ y la 🔁; NOTIFICA UNA sola vez por token.
+// Filtro de calidad: >= 1 "renowned" holder. En 21 alertas reales, todos los
+// tokens que subieron tenían renowned >= 1 y 7 de los que bajaron tenían 0
+// (el filtro descarta basura sin perder ningún ganador).
 const FOMO_HOLDER_MIN_COUNT = 100;
+const FOMO_HOLDER_MIN_RENOWNED = 1;
 const trackerFomoHoldersStore = new JsonStore('tracker_fomo_holders_notified');
 // Aviso único de "_photon_ta vencida" (fuente Photon): se limpia sola cuando
 // vuelve a funcionar, para volver a avisar si la cookie vence otra vez.
@@ -770,13 +774,15 @@ async function main() {
           }).catch(() => {});
         }
 
-        // ── 🎯 FOMO HOLDERS: ≥ 100 holders fomo + algún callout (fomo o pump) ──
+        // ── 🎯 FOMO HOLDERS: ≥ 100 holders fomo + ≥ 1 renowned + algún callout ──
         // INDEPENDIENTE de la ⚡ y la 🔁. Usa los mismos conteos de callouts que
         // ya se calculan (0 llamadas extra) + 1 llamada a token_holder_stat
         // mientras no se haya avisado. UNA sola vez por token.
         const fomoHolders = holderStats?.fomo_count || 0;
+        const renowned = holderStats?.renowned_count || 0;
         const anyCallout = fc >= 1 || pumpOk;
-        if (!holdersDone && fomoHolders >= FOMO_HOLDER_MIN_COUNT && anyCallout) {
+        if (!holdersDone && fomoHolders >= FOMO_HOLDER_MIN_COUNT &&
+            renowned >= FOMO_HOLDER_MIN_RENOWNED && anyCallout) {
           const s = holderStats || {};
           const msg = `🎯 <b>TRACKER · FOMO HOLDERS · ${fomoHolders} holders fomo + callouts (5k+)</b>\n` +
             `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
