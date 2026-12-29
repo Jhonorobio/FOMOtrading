@@ -74,11 +74,13 @@ const trackerPumpRepeatStore = new JsonStore('tracker_pump_repeat_notified');
 // Independiente de la ⚡ y la 🔁; NOTIFICA UNA sola vez por token.
 // Filtro de calidad: >= 1 "renowned" holder. En 21 alertas reales, todos los
 // tokens que subieron tenían renowned >= 1 y 7 de los que bajaron tenían 0
-// (el filtro descarta basura sin perder ningún ganador). Bluechip >= 3 (con
-// 1-2 casi siempre eran tokens que se murieron).
+// (el filtro descarta basura sin perder ningún ganador). Bluechip >= 5: el
+// conteo crece con el tiempo (2028 entró con 3 y siguió subiendo), así que el
+// mínimo no excluye al token para siempre: si la calidad sube antes de que
+// expire (180 min), la alerta sale igual, más tarde.
 const FOMO_HOLDER_MIN_COUNT = 100;
 const FOMO_HOLDER_MIN_RENOWNED = 1;
-const FOMO_HOLDER_MIN_BLUECHIP = 3;
+const FOMO_HOLDER_MIN_BLUECHIP = 5;
 const trackerFomoHoldersStore = new JsonStore('tracker_fomo_holders_notified');
 // Aviso único de "_photon_ta vencida" (fuente Photon): se limpia sola cuando
 // vuelve a funcionar, para volver a avisar si la cookie vence otra vez.
@@ -776,7 +778,7 @@ async function main() {
           }).catch(() => {});
         }
 
-        // ── 🎯 FOMO HOLDERS: ≥ 100 holders fomo + ≥ 1 renowned + ≥ 3 bluechip
+        // ── 🎯 FOMO HOLDERS: ≥ 100 holders fomo + ≥ 1 renowned + ≥ 5 bluechip
         //     + algún callout ──
         // INDEPENDIENTE de la ⚡ y la 🔁. Usa los mismos conteos de callouts que
         // ya se calculan (0 llamadas extra) + 1 llamada a token_holder_stat
