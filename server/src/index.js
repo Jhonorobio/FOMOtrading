@@ -81,6 +81,11 @@ const trackerPumpRepeatStore = new JsonStore('tracker_pump_repeat_notified');
 const FOMO_HOLDER_MIN_COUNT = 100;
 const FOMO_HOLDER_MIN_RENOWNED = 1;
 const FOMO_HOLDER_MIN_BLUECHIP = 20;
+// Interruptores de alertas (temporales): poner en true para reactivar.
+// Desactivadas a pedido — solo se envía la 🎯 FOMO HOLDERS.
+// Con la triple apagada tampoco se piden fomo trades (1 request menos/token/ciclo).
+const ENABLE_TRIPLE_ALERT = false;       // ⚡ TRIPLE CONFIRMACIÓN
+const ENABLE_PUMP_REPEAT_ALERT = false;  // 🔁 PUMP REPETIDO
 const trackerFomoHoldersStore = new JsonStore('tracker_fomo_holders_notified');
 // Aviso único de "_photon_ta vencida" (fuente Photon): se limpia sola cuando
 // vuelve a funcionar, para volver a avisar si la cookie vence otra vez.
@@ -696,11 +701,11 @@ async function main() {
         const doubleDone = !!trackerDoubleConfirmStore.get(t.address);
         const holdersDone = !!trackerFomoHoldersStore.get(t.address);
 
-        // Los callouts se consultan SIEMPRE: la alerta de PUMP repetido debe
-        // detectar callouts nuevos de un usuario aunque la triple ya se haya
-        // disparado (el token se borra a los 180min). Los trades solo se
-        // consultan mientras la triple siga pendiente.
-        const needTraders = !doubleDone && ft < 1;
+        // Los callouts se consultan SIEMPRE: alimentan la 🎯 FOMO HOLDERS y,
+        // si está activa, la alerta de PUMP repetido. Los trades solo se
+        // consultan mientras la ⚡ triple siga pendiente (si está desactivada,
+        // no se piden: 1 request menos por token y ciclo).
+        const needTraders = ENABLE_TRIPLE_ALERT && !doubleDone && ft < 1;
         try {
           const [trRes, coRes] = await Promise.all([
             needTraders ? fetchFomoTraders(t.address) : null,
@@ -715,10 +720,9 @@ async function main() {
             pumpOk = !!coRes.hasPumpCallout;
             updateDetectedTokenFomoCallouts(t.address, fc, pumpOk);
 
-            // ── Alerta PUMP REPETIDO: mismo usuario 5k+ con 6+ callouts ──
-            // Se notifica UNA sola vez por token+autor: aunque siga sumando
-            // callouts, no vuelve a avisar. Otro autor distinto que llegue a 6
-            // sí genera su propia notificación.
+            // ── Alerta PUMP REPETIDO (desactivada: ENABLE_PUMP_REPEAT_ALERT) ──
+            // Mismo usuario 5k+ con 6+ callouts → UNA sola vez por token+autor.
+            if (ENABLE_PUMP_REPEAT_ALERT) {
             const repeatData = trackerPumpRepeatStore.get(t.address) || {};
             const repeatAuthors = { ...(repeatData.authors || {}) };
             for (const a of (coRes.pumpAuthors || [])) {
@@ -743,6 +747,7 @@ async function main() {
                 trackerPumpRepeatStore.set(t.address, { at: Date.now(), authors });
               }).catch(() => {});
             }
+            } // if (ENABLE_PUMP_REPEAT_ALERT)
 
             // ── Fase 2: holder stats SOLO si ya hay algún callout ──
             // La 🎯 FOMO HOLDERS exige callout (fomo O pump) además de los 50
@@ -759,11 +764,12 @@ async function main() {
           console.error('[tracker-bg] FOMO fetch failed:', err.message);
         }
 
-        // ── ⚡ ÚNICA alerta de la triple: las TRES condiciones a la vez ──
+        // ── ⚡ alerta de la triple: las TRES condiciones a la vez ──
+        // Desactivada con ENABLE_TRIPLE_ALERT (solo se evalúa la 🎯).
         const tradersOk = ft >= 1;
         const fomoCalloutsOk = fc >= 1;
         const pumpCalloutOk = pumpOk;
-        if (tradersOk && fomoCalloutsOk && pumpCalloutOk && !doubleDone) {
+        if (ENABLE_TRIPLE_ALERT && tradersOk && fomoCalloutsOk && pumpCalloutOk && !doubleDone) {
           const msg = `⚡ <b>TRACKER · TRIPLE CONFIRMACIÓN · 1+ fomo trade (≥ $1k) + 1+ fomo callout (≥ 5k seguidores) + 1+ pump callout (≥ 5k seguidores)</b>\n` +
             `Symbol: ${t.symbol || t.address.slice(0, 8)}\n` +
             (t.name ? `Name: ${t.name}\n` : '') +
